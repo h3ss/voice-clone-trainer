@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import json
+import sys
 from pathlib import Path
 from typing import Sequence
 
@@ -67,7 +68,7 @@ class PiperAdapter(LJSpeechAdapter):
         dataset = Path(dataset_dir)
         run = Path(output_dir)
         command = [
-            "python3", "-m", "piper_tts.train", "fit",
+            sys.executable, "-m", "piper_tts.train", "fit",
             "--data.voice_name", "glados",
             "--data.csv_path", str(dataset / "metadata.csv"),
             "--data.audio_dir", str(dataset),

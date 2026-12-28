@@ -2,6 +2,7 @@ import json
 
 from voice_clone_trainer.adapters import PiperAdapter
 from voice_clone_trainer.models import PreparedClip
+import sys
 
 
 def test_piper_adapter_writes_training_configuration(tmp_path):
@@ -27,7 +28,7 @@ def test_piper_adapter_builds_training_command(tmp_path):
         max_epochs=2,
     )
 
-    assert command[:4] == ["python3", "-m", "piper_tts.train", "fit"]
+    assert command[:4] == [sys.executable, "-m", "piper_tts.train", "fit"]
     assert "--model.warmstart_ckpt" in command
     assert command[command.index("--trainer.max_epochs") + 1] == "2"
 
