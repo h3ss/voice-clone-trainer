@@ -59,6 +59,9 @@ class PiperAdapter(LJSpeechAdapter):
         warmstart_ckpt: str | Path | None = None,
         max_epochs: int | None = None,
         batch_size: int = 32,
+        accelerator: str | None = None,
+        devices: int | None = None,
+        length_bucketing: bool = False,
     ) -> list[str]:
         """Build a command for the current OHF-Voice Piper trainer."""
         dataset = Path(dataset_dir)
@@ -75,6 +78,12 @@ class PiperAdapter(LJSpeechAdapter):
             "--data.batch_size", str(batch_size),
             "--trainer.default_root_dir", str(run),
         ]
+        if accelerator is not None:
+            command.extend(["--trainer.accelerator", accelerator])
+        if devices is not None:
+            command.extend(["--trainer.devices", str(devices)])
+        if length_bucketing:
+            command.extend(["--data.length_bucketing", "true"])
         if warmstart_ckpt is not None:
             command.extend(["--model.warmstart_ckpt", str(warmstart_ckpt)])
         if max_epochs is not None:

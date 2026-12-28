@@ -27,3 +27,23 @@ def test_cli_train_prints_piper_command(tmp_path, capsys):
 
     assert result == 0
     assert "piper_tts.train" in capsys.readouterr().out
+
+
+def test_cli_auto_gpu_dry_run_uses_available_vram(tmp_path, monkeypatch, capsys):
+    from voice_clone_trainer.runtime import GpuMemory
+
+    dataset = tmp_path / "dataset"
+    dataset.mkdir()
+    (dataset / "metadata.csv").touch()
+    monkeypatch.setattr(
+        "voice_clone_trainer.cli.read_gpu_memory",
+        lambda device: GpuMemory(total_mib=24564, used_mib=9201, utilization_percent=72),
+    )
+
+    result = main([
+        "train", str(dataset), str(tmp_path / "run"), "--auto-gpu", "--dry-run",
+        "--memory-reserve-mib", "2000", "--memory-per-batch-mib", "1000",
+    ])
+
+    assert result == 0
+    assert "--data.batch_size 13" in capsys.readouterr().out

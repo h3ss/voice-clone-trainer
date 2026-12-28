@@ -30,3 +30,17 @@ def test_piper_adapter_builds_training_command(tmp_path):
     assert command[:4] == ["python3", "-m", "piper_tts.train", "fit"]
     assert "--model.warmstart_ckpt" in command
     assert command[command.index("--trainer.max_epochs") + 1] == "2"
+
+
+def test_piper_adapter_adds_gpu_and_bucketing_options(tmp_path):
+    command = PiperAdapter().training_command(
+        tmp_path / "dataset",
+        tmp_path / "run",
+        accelerator="gpu",
+        devices=1,
+        length_bucketing=True,
+    )
+
+    assert command[command.index("--trainer.accelerator") + 1] == "gpu"
+    assert command[command.index("--trainer.devices") + 1] == "1"
+    assert command[command.index("--data.length_bucketing") + 1] == "true"

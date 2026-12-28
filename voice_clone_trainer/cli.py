@@ -8,6 +8,7 @@ import subprocess
 
 from .adapters import LJSpeechAdapter, PiperAdapter
 from .pipeline import prepare_dataset
+from .runtime import TrainingRun, choose_batch_size, read_gpu_memory
 from .transcribe import FasterWhisperTranscriber
 
 
@@ -38,6 +39,12 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--warmstart-ckpt")
     train.add_argument("--max-epochs", type=int)
     train.add_argument("--batch-size", type=int, default=32)
+    train.add_argument("--auto-gpu", action="store_true", help="Choose batch size from free VRAM")
+    train.add_argument("--gpu-device", type=int, default=0)
+    train.add_argument("--memory-reserve-mib", type=int, default=2048)
+    train.add_argument("--memory-per-batch-mib", type=int, default=1024)
+    train.add_argument("--max-batch-size", type=int, default=16)
+    train.add_argument("--monitor-interval", type=float, default=5.0)
     train.add_argument("--dry-run", action="store_true", help="Print the command without running it")
     return parser
 
@@ -65,17 +72,39 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Prepared {len(clips)} clips in {args.output}")
         return 0
     if args.command == "train":
+        batch_size = args.batch_size
+        if args.auto_gpu:
+            memory = read_gpu_memory(args.gpu_device)
+            batch_size = choose_batch_size(
+                memory.free_mib,
+                reserve_mib=args.memory_reserve_mib,
+                memory_per_batch_mib=args.memory_per_batch_mib,
+                max_batch=args.max_batch_size,
+            )
+            print(
+                f"Auto-selected batch size {batch_size} with {memory.free_mib} MiB free on GPU {args.gpu_device}"
+            )
         adapter = PiperAdapter(sample_rate=args.sample_rate, language=args.language)
         command = adapter.training_command(
             args.dataset,
             args.output,
             warmstart_ckpt=args.warmstart_ckpt,
             max_epochs=args.max_epochs,
-            batch_size=args.batch_size,
+            batch_size=batch_size,
+            accelerator="gpu" if args.auto_gpu else None,
+            devices=args.gpu_device if args.auto_gpu else None,
+            length_bucketing=args.auto_gpu,
         )
         if args.dry_run:
             print(shlex.join(command))
             return 0
+        if args.auto_gpu:
+            return TrainingRun(
+                command,
+                args.output,
+                gpu_device=args.gpu_device,
+                monitor_interval=args.monitor_interval,
+            ).run()
         subprocess.run(command, check=True)
         return 0
     return 2
