@@ -37,6 +37,7 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--sample-rate", type=int, default=22050)
     train.add_argument("--language", default="en-us")
     train.add_argument("--warmstart-ckpt")
+    train.add_argument("--resume-from", help="Resume optimizer and scheduler state from a checkpoint")
     train.add_argument("--max-epochs", type=int)
     train.add_argument("--batch-size", type=int, default=32)
     train.add_argument("--auto-gpu", action="store_true", help="Choose batch size from free VRAM")
@@ -45,6 +46,7 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--memory-per-batch-mib", type=int, default=1024)
     train.add_argument("--max-batch-size", type=int, default=16)
     train.add_argument("--monitor-interval", type=float, default=5.0)
+    train.add_argument("--cpu-threads", type=int, default=4)
     train.add_argument("--dry-run", action="store_true", help="Print the command without running it")
     return parser
 
@@ -95,6 +97,10 @@ def main(argv: list[str] | None = None) -> int:
             devices=1 if args.auto_gpu else None,
             length_bucketing=args.auto_gpu,
         )
+        if args.resume_from:
+            if args.warmstart_ckpt:
+                raise ValueError("Use either --warmstart-ckpt or --resume-from, not both")
+            command.extend(["--ckpt_path", args.resume_from])
         if args.dry_run:
             print(shlex.join(command))
             return 0
@@ -104,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.output,
                 gpu_device=args.gpu_device,
                 monitor_interval=args.monitor_interval,
+                cpu_threads=args.cpu_threads,
             ).run()
         subprocess.run(command, check=True)
         return 0

@@ -68,11 +68,13 @@ class TrainingRun:
         *,
         gpu_device: int = 0,
         monitor_interval: float = 5.0,
+        cpu_threads: int | None = None,
     ) -> None:
         self.command = list(command)
         self.run_dir = Path(run_dir)
         self.gpu_device = gpu_device
         self.monitor_interval = monitor_interval
+        self.cpu_threads = cpu_threads
         self.process: subprocess.Popen | None = None
 
     @property
@@ -139,12 +141,16 @@ class TrainingRun:
     def run(self) -> int:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         with self.log_path.open("a", encoding="utf-8") as log:
+            env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(self.gpu_device)}
+            if self.cpu_threads is not None:
+                for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
+                    env[variable] = str(self.cpu_threads)
             self.process = subprocess.Popen(
                 self.command,
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
-                env={**os.environ, "CUDA_VISIBLE_DEVICES": str(self.gpu_device)},
+                env=env,
             )
             self._write_status("running")
             try:

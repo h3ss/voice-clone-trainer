@@ -58,6 +58,16 @@ Use `--auto-gpu` to choose a conservative batch size from the currently free VRA
 
 The monitored run writes `training.log`, `progress.log`, and `status.json` inside the run directory. TensorBoard event files are written under `lightning_logs/` for epoch and validation progress.
 
+To resume the latest checkpoint with its optimizer and learning-rate state, use `--resume-from` instead of `--warmstart-ckpt`:
+
+```sh
+.venv/bin/voice-clone train data/prepared runs/glados \
+  --resume-from runs/glados/lightning_logs/version_0/checkpoints/last.ckpt \
+  --max-epochs 2000 --auto-gpu
+```
+
+PyTorch CPU threading is capped at four threads by default for monitored runs; use `--cpu-threads` to change it.
+
 ## GLaDOS dataset
 
 The included extraction utility reads the public [GLaDOS Audio v2](https://huggingface.co/datasets/ray0rf1re/GLaDOS-audio-v2) parquet dataset. The dataset contains Portal Wiki audio and transcripts labeled `portal1`, `portal2`, `portal2_coop`, and `other`. Audio is Valve property under the [Valve Content Usage Rules](https://www.valvesoftware.com/en/account/content-usage); this project does not redistribute the raw recordings through GitHub.

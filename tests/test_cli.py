@@ -49,3 +49,17 @@ def test_cli_auto_gpu_dry_run_uses_available_vram(tmp_path, monkeypatch, capsys)
     output = capsys.readouterr().out
     assert "--data.batch_size 13" in output
     assert "--trainer.devices 1" in output
+
+
+def test_cli_train_resume_dry_run(tmp_path, capsys):
+    dataset = tmp_path / "dataset"
+    dataset.mkdir()
+    (dataset / "metadata.csv").touch()
+
+    result = main([
+        "train", str(dataset), str(tmp_path / "run"),
+        "--resume-from", "/tmp/last.ckpt", "--dry-run",
+    ])
+
+    assert result == 0
+    assert "--ckpt_path /tmp/last.ckpt" in capsys.readouterr().out

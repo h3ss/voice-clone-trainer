@@ -48,3 +48,15 @@ def test_training_run_writes_logs_and_status(tmp_path):
     status = json.loads(run.status_path.read_text())
     assert status["state"] == "completed"
     assert status["returncode"] == 0
+
+
+def test_training_run_limits_cpu_threads(tmp_path):
+    run = TrainingRun(
+        ["python3", "-c", "import os; print(os.environ.get('OMP_NUM_THREADS'))"],
+        tmp_path,
+        cpu_threads=4,
+        monitor_interval=0.01,
+    )
+
+    assert run.run() == 0
+    assert "4" in run.log_path.read_text()
