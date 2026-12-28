@@ -85,7 +85,7 @@ To resume the latest checkpoint with its optimizer and learning-rate state, use 
   --max-epochs 2000 --auto-gpu
 ```
 
-PyTorch CPU threading is capped at four threads by default for monitored runs; use `--cpu-threads` to change it.
+PyTorch CPU threading is capped at four threads by default for monitored runs; use `--cpu-threads` to change it. Set `--voice-name samuel` (or another name) when training a different voice; the default remains `glados`.
 
 ## GLaDOS dataset
 

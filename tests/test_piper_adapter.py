@@ -45,3 +45,12 @@ def test_piper_adapter_adds_gpu_and_bucketing_options(tmp_path):
     assert command[command.index("--trainer.accelerator") + 1] == "gpu"
     assert command[command.index("--trainer.devices") + 1] == "1"
     assert command[command.index("--data.length_bucketing") + 1] == "true"
+
+
+def test_piper_adapter_uses_custom_voice_name(tmp_path):
+    command = PiperAdapter(voice_name="samuel").training_command(
+        tmp_path / "dataset",
+        tmp_path / "run",
+    )
+
+    assert command[command.index("--data.voice_name") + 1] == "samuel"

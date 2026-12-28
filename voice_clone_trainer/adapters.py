@@ -34,9 +34,10 @@ class LJSpeechAdapter:
 class PiperAdapter(LJSpeechAdapter):
     """Write LJSpeech metadata plus a Piper training configuration."""
 
-    def __init__(self, sample_rate: int = 22050, language: str = "en-us") -> None:
+    def __init__(self, sample_rate: int = 22050, language: str = "en-us", voice_name: str = "glados") -> None:
         self.sample_rate = sample_rate
         self.language = language
+        self.voice_name = voice_name
 
     def write(self, clips: Sequence[PreparedClip], output_dir: str | Path) -> Path:
         metadata = super().write(clips, output_dir)
@@ -69,7 +70,7 @@ class PiperAdapter(LJSpeechAdapter):
         run = Path(output_dir)
         command = [
             sys.executable, "-m", "piper_tts.train", "fit",
-            "--data.voice_name", "glados",
+            "--data.voice_name", self.voice_name,
             "--data.csv_path", str(dataset / "metadata.csv"),
             "--data.audio_dir", str(dataset),
             "--model.sample_rate", str(self.sample_rate),

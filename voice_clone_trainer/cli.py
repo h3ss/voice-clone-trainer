@@ -42,6 +42,7 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--adapter", choices=("piper",), default="piper")
     train.add_argument("--sample-rate", type=int, default=22050)
     train.add_argument("--language", default="en-us")
+    train.add_argument("--voice-name", default="glados")
     train.add_argument("--warmstart-ckpt")
     train.add_argument("--resume-from", help="Resume optimizer and scheduler state from a checkpoint")
     train.add_argument("--max-epochs", type=int)
@@ -103,7 +104,7 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"Auto-selected batch size {batch_size} with {memory.free_mib} MiB free on GPU {args.gpu_device}"
             )
-        adapter = PiperAdapter(sample_rate=args.sample_rate, language=args.language)
+        adapter = PiperAdapter(sample_rate=args.sample_rate, language=args.language, voice_name=args.voice_name)
         command = adapter.training_command(
             args.dataset,
             args.output,
