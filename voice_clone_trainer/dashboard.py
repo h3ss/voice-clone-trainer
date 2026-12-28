@@ -129,6 +129,39 @@ def _step_from_checkpoint(value: object) -> int | None:
     return int(match.group(1)) if match else None
 
 
+_SAMPLE_STEP_CACHE: dict[tuple[str, int], int | None] = {}
+
+
+def _sample_step(value: object) -> int | None:
+    """Read a clip's step from its checkpoint, including older manifests."""
+    step = _step_from_checkpoint(value)
+    if step is not None or not isinstance(value, str):
+        return step
+    try:
+        path = Path(value)
+        key = (value, path.stat().st_mtime_ns)
+    except OSError:
+        return None
+    if key in _SAMPLE_STEP_CACHE:
+        return _SAMPLE_STEP_CACHE[key]
+    try:
+        import torch
+
+        data = torch.load(path, map_location="cpu", weights_only=True)
+    except Exception:
+        step = None
+    else:
+        step = None
+        if isinstance(data, dict):
+            for key_name in ("global_step", "epoch"):
+                candidate = data.get(key_name)
+                if isinstance(candidate, int):
+                    step = candidate
+                    break
+    _SAMPLE_STEP_CACHE[key] = step
+    return step
+
+
 def collect_recent_samples(run_dir: str | Path, limit: int = 6) -> list[dict]:
     """Collect review clips from newest manifests, with sidecar fallback."""
     run_path = Path(run_dir)
@@ -177,7 +210,7 @@ def collect_recent_samples(run_dir: str | Path, limit: int = 6) -> list[dict]:
                 "transcript": transcript or _sidecar_transcript(audio_path),
                 "created_at": data.get("created_at"),
                 "timestamp": data.get("created_at"),
-                "step": data.get("step") if isinstance(data.get("step"), int) else _step_from_checkpoint(data.get("checkpoint")),
+                "step": data.get("step") if isinstance(data.get("step"), int) else _sample_step(data.get("checkpoint")),
                 "checkpoint": data.get("checkpoint"),
             })
             if len(samples) >= limit:

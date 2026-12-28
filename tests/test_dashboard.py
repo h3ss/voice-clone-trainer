@@ -1,5 +1,6 @@
 import json
 import os
+import sys
 import threading
 from contextlib import contextmanager
 from urllib.error import HTTPError
@@ -78,6 +79,21 @@ def test_collect_recent_samples_reads_review_manifest(tmp_path):
     assert samples[0]["transcript"] == "One outside phrase."
     assert samples[0]["step"] == 123
     assert samples[0]["timestamp"] == "2026-01-02T03:04:05+00:00"
+
+
+def test_sample_step_reads_checkpoint_metadata(tmp_path, monkeypatch):
+    from voice_clone_trainer.dashboard import _sample_step
+
+    checkpoint = tmp_path / "last.ckpt"
+    checkpoint.write_bytes(b"checkpoint")
+
+    class FakeTorch:
+        @staticmethod
+        def load(*args, **kwargs):
+            return {"global_step": 456}
+
+    monkeypatch.setitem(sys.modules, "torch", FakeTorch)
+    assert _sample_step(str(checkpoint)) == 456
 
 
 def test_status_endpoint_reports_training_progress(tmp_path):
