@@ -9,6 +9,7 @@ from typing import Protocol, Sequence
 
 from .adapters import LJSpeechAdapter, get_adapter
 from .audio import clip_audio
+from .clean import AudioCleaner, diarize_audio
 from .dataset import discover_audio, read_sidecar_transcript
 from .models import PreparedClip
 
@@ -73,6 +74,9 @@ def prepare_dataset(
     sample_rate: int | None = 22050,
     transcriber: Transcriber | None = None,
     source: str | None = None,
+    cleaner: AudioCleaner | None = None,
+    diarizer=None,
+    diarization_speaker: str | None = None,
     min_silence_ms: int = 300,
     silence_threshold_db: float = -45.0,
 ) -> list[PreparedClip]:
@@ -87,8 +91,19 @@ def prepare_dataset(
     for audio_path in audio_files:
         transcript = read_sidecar_transcript(audio_path)
         source_name = source or _infer_source(audio_path, input_root)
+        source_for_clips = audio_path
+        if diarizer is not None and diarization_speaker is not None:
+            source_for_clips = diarize_audio(
+                audio_path,
+                output / "diarized",
+                diarizer,
+                diarization_speaker,
+                sample_rate=sample_rate or 16000,
+            ).path
+        if cleaner is not None:
+            source_for_clips = cleaner.clean(source_for_clips, output / "cleaned").path
         audio_clips = clip_audio(
-            audio_path,
+            source_for_clips,
             clips_dir,
             max_seconds=max_seconds,
             sample_rate=sample_rate,

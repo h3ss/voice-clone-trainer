@@ -6,7 +6,10 @@ A modular, local Python pipeline for preparing voice-cloning datasets and handin
 
 - Recursively discovers WAV, MP3, OGG, FLAC, M4A, AAC, and Opus files.
 - Reads same-stem `.txt` or `.transcript.txt` sidecar transcripts.
-- Optionally transcribes missing audio with `faster-whisper`.
+- Optionally transcribes missing audio with `faster-whisper` or a local Wyoming Cohere Transcribe 2 service.
+- Cleans audio with FFmpeg noise reduction and edge-silence trimming.
+- Optionally keeps only a selected speaker with pyannote diarization.
+- Extracts a single speaker from Hugging Face parquet shards without unpacking the full corpus.
 - Splits long recordings into speech-aware clips with a maximum duration and resamples them to a target rate.
 - Allocates transcripts across clips when sentence counts do not match.
 - Writes LJSpeech metadata, a detailed JSONL manifest, and Piper training configuration/command.
@@ -34,7 +37,23 @@ For ASR on files without sidecar transcripts:
   --adapter piper --transcriber faster-whisper --whisper-model small.en
 ```
 
-The output contains `clips/`, `metadata.csv`, `clips.jsonl`, and adapter-specific files. Existing sidecar transcripts are preferred; ASR is used for missing transcripts.
+For local Cohere Transcribe 2 through Wyoming, enable noise reduction and silence trimming:
+
+```sh
+.venv/bin/voice-clone prepare /path/to/audio data/prepared \
+  --adapter piper --clean --transcriber cohere \
+  --cohere-host 10.250.42.226 --cohere-port 10302 --cohere-language en
+```
+
+For a multi-speaker recording, install the `diarization` extra and select a pyannote speaker label:
+
+```sh
+.venv/bin/voice-clone prepare /path/to/audio data/prepared \
+  --adapter piper --clean --diarize-speaker SPEAKER_00 \
+  --transcriber cohere
+```
+
+The output contains `clips/`, `metadata.csv`, `clips.jsonl`, and adapter-specific files. Existing sidecar transcripts are preferred; ASR is used for missing transcripts. Cleaning and diarization outputs are retained under `cleaned/` and `diarized/` for inspection.
 
 ## Train
 
@@ -79,6 +98,26 @@ Download the two parquet shards into `data/glados/raw/`, then run:
 ```
 
 `data/` is gitignored. The extraction writes audio and same-stem transcript files that can be passed directly to `voice-clone prepare`.
+
+## Samuel L. Jackson dataset
+
+The local preparation uses VoxCeleb1 speaker `id11036` (Samuel L. Jackson), extracted from the public `danjacobellis/vox_celeb_v1` parquet mirror. The generic extractor can select any speaker without unpacking the full corpus:
+
+```sh
+.venv/bin/python scripts/extract_hf_parquet.py data/voxceleb/*.parquet \
+  data/samuel_l_jackson/raw --speaker id11036
+```
+
+Prepare cleaned audio, Cohere transcripts, and Piper metadata with:
+
+```sh
+.venv/bin/voice-clone prepare data/samuel_l_jackson/raw \
+  data/samuel_l_jackson/prepared --adapter piper --clean \
+  --transcriber cohere --cohere-host 10.250.42.226 --cohere-port 10302 \
+  --cohere-language en --sample-rate 22050 --max-seconds 10 --source voxceleb1
+```
+
+The current local preparation contains 95 clips totaling 541.85 seconds. Raw recordings are not redistributed through GitHub and remain subject to the source dataset and original media owners' terms.
 
 ## Adding an adapter
 

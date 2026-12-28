@@ -7,9 +7,10 @@ import shlex
 import subprocess
 
 from .adapters import LJSpeechAdapter, PiperAdapter
+from .clean import AudioCleaner, PyannoteDiarizer
 from .pipeline import prepare_dataset
 from .runtime import TrainingRun, choose_batch_size, read_gpu_memory
-from .transcribe import FasterWhisperTranscriber
+from .transcribe import CohereTranscriber, FasterWhisperTranscriber
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -24,12 +25,17 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--source", help="Optional source label for all clips")
     prepare.add_argument(
         "--transcriber",
-        choices=("none", "faster-whisper"),
+        choices=("none", "faster-whisper", "cohere"),
         default="none",
         help="ASR backend for clips without a sidecar transcript",
     )
     prepare.add_argument("--whisper-model", default="small.en")
     prepare.add_argument("--device", default="auto")
+    prepare.add_argument("--cohere-host", default="10.250.42.226")
+    prepare.add_argument("--cohere-port", type=int, default=10302)
+    prepare.add_argument("--cohere-language", default="auto")
+    prepare.add_argument("--clean", action="store_true", help="Reduce noise and trim edge silence")
+    prepare.add_argument("--diarize-speaker", help="Keep only this pyannote speaker label")
     train = commands.add_parser("train", help="Build or run a model-specific training command")
     train.add_argument("dataset", help="Prepared dataset directory")
     train.add_argument("output", help="Training run directory")
@@ -57,6 +63,14 @@ def main(argv: list[str] | None = None) -> int:
         transcriber = None
         if args.transcriber == "faster-whisper":
             transcriber = FasterWhisperTranscriber(args.whisper_model, device=args.device)
+        elif args.transcriber == "cohere":
+            transcriber = CohereTranscriber(
+                args.cohere_host,
+                args.cohere_port,
+                args.cohere_language,
+            )
+        cleaner = AudioCleaner(sample_rate=args.sample_rate or 16000) if args.clean else None
+        diarizer = PyannoteDiarizer() if args.diarize_speaker else None
         adapter = (
             PiperAdapter(sample_rate=args.sample_rate)
             if args.adapter == "piper"
@@ -70,6 +84,9 @@ def main(argv: list[str] | None = None) -> int:
             sample_rate=args.sample_rate,
             transcriber=transcriber,
             source=args.source,
+            cleaner=cleaner,
+            diarizer=diarizer,
+            diarization_speaker=args.diarize_speaker,
         )
         print(f"Prepared {len(clips)} clips in {args.output}")
         return 0
