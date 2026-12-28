@@ -66,7 +66,7 @@ def _tensorboard_loss_history(run_path: Path) -> list[dict]:
                     continue
                 for event in accumulator.Scalars(tag):
                     history.append({
-                        "epoch": event.step,
+                        "step": event.step,
                         "loss": event.value,
                         "timestamp": None,
                         "tag": tag,
@@ -267,6 +267,35 @@ def _latest_checkpoint(run_path: Path) -> str | None:
     return str(latest.resolve())
 
 
+def _checkpoint_epochs(run_path: Path) -> list[tuple[int, float]]:
+    checkpoint_root = run_path / "lightning_logs"
+    search_root = checkpoint_root if checkpoint_root.is_dir() else run_path
+    entries = []
+    for path in search_root.rglob("*.ckpt"):
+        match = re.search(r"epoch=(\d+)", path.name)
+        if match:
+            try:
+                entries.append((int(match.group(1)), path.stat().st_mtime))
+            except OSError:
+                continue
+    return sorted(entries)
+
+
+def _eta_from_checkpoints(run_path: Path, max_epochs: int | None) -> float | None:
+    if max_epochs is None:
+        return None
+    entries = _checkpoint_epochs(run_path)
+    if len(entries) < 2:
+        return None
+    first_epoch, first_time = entries[0]
+    last_epoch, last_time = entries[-1]
+    epoch_delta = last_epoch - first_epoch
+    seconds = last_time - first_time
+    if epoch_delta <= 0 or seconds <= 0:
+        return None
+    return seconds * max(0, max_epochs - last_epoch) / epoch_delta
+
+
 def _run_status(run_dir: str | Path) -> dict:
     run_path = Path(run_dir).resolve()
     status = _read_status(run_path)
@@ -276,19 +305,23 @@ def _run_status(run_dir: str | Path) -> dict:
         text = _read_text(run_path / name)
         for pattern in (_EPOCH_RE, _EPOCH_WORD_RE):
             logged_epochs.extend(int(match.group(1)) for match in pattern.finditer(text))
-    history_epochs = [entry["epoch"] for entry in history if entry["epoch"] is not None]
+    history_epochs = [entry["epoch"] for entry in history if entry.get("epoch") is not None]
     current_epoch = _as_int(status.get("current_epoch", status.get("epoch")))
     if current_epoch is None and logged_epochs + history_epochs:
         current_epoch = max(logged_epochs + history_epochs)
+    checkpoint_epochs = _checkpoint_epochs(run_path)
+    if checkpoint_epochs:
+        current_epoch = checkpoint_epochs[-1][0]
     max_epochs = _as_int(status.get("max_epochs"))
     if max_epochs is None:
         max_epochs = _as_int(_command_option(status.get("command"), "--trainer.max_epochs"))
     state = str(status.get("state") or "unknown")
     eta = None
-    if current_epoch is not None and max_epochs is not None:
-        if state in {"completed", "failed"}:
-            eta = 0.0
-        else:
+    if state in {"completed", "failed"}:
+        eta = 0.0
+    elif max_epochs is not None:
+        eta = _eta_from_checkpoints(run_path, max_epochs)
+        if eta is None and current_epoch is not None:
             eta = estimate_eta(_elapsed_seconds(run_path, status) or 0.0, current_epoch, max_epochs)
     payload = dict(status)
     payload.update({

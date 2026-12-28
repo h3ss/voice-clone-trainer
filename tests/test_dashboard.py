@@ -1,4 +1,5 @@
 import json
+import os
 import threading
 from contextlib import contextmanager
 from urllib.error import HTTPError
@@ -201,3 +202,18 @@ def test_serve_dashboard_runs_blocking_server_and_closes_it(monkeypatch, tmp_pat
     serve_dashboard(tmp_path, "127.0.0.1", 16007)
 
     assert events == [(tmp_path, "127.0.0.1", 16007), "serve", "close"]
+
+
+def test_eta_from_checkpoints_uses_epoch_rate(tmp_path):
+    from voice_clone_trainer.dashboard import _eta_from_checkpoints
+
+    checkpoint_dir = tmp_path / "lightning_logs" / "version_0" / "checkpoints"
+    checkpoint_dir.mkdir(parents=True)
+    first = checkpoint_dir / "epoch=10-val_mel=0.5.ckpt"
+    second = checkpoint_dir / "epoch=20-val_mel=0.4.ckpt"
+    first.write_bytes(b"first")
+    second.write_bytes(b"second")
+    os.utime(first, (100, 100))
+    os.utime(second, (200, 200))
+
+    assert _eta_from_checkpoints(tmp_path, 40) == 200

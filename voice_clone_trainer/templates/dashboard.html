@@ -186,9 +186,9 @@
       ctx.fillStyle = "#72a7ff";
       valid.forEach((item, index) => { ctx.beginPath(); ctx.arc(x(index), y(item.loss), 3, 0, Math.PI * 2); ctx.fill(); });
       ctx.fillStyle = "#9aa7b8";
-      ctx.fillText(valid[0].epoch ?? "start", pad.left, height - 8);
+      ctx.fillText(valid[0].epoch ?? valid[0].step ?? "start", pad.left, height - 8);
       const last = valid[valid.length - 1];
-      const label = last.epoch ?? String(valid.length);
+      const label = last.epoch ?? last.step ?? String(valid.length);
       ctx.fillText(label, Math.max(pad.left, width - pad.right - ctx.measureText(label).width), height - 8);
     }
 
