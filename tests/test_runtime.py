@@ -36,13 +36,14 @@ def test_parse_gpu_memory():
 
 def test_training_run_writes_logs_and_status(tmp_path):
     run = TrainingRun(
-        ["python3", "-c", "print('training-output')"],
+        ["python3", "-c", "import os; print(os.environ.get('CUDA_VISIBLE_DEVICES'))"],
         tmp_path,
+        gpu_device=7,
         monitor_interval=0.01,
     )
 
     assert run.run() == 0
-    assert "training-output" in run.log_path.read_text()
+    assert "7" in run.log_path.read_text()
     assert run.progress_path.exists()
     status = json.loads(run.status_path.read_text())
     assert status["state"] == "completed"

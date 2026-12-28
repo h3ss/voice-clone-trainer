@@ -46,4 +46,6 @@ def test_cli_auto_gpu_dry_run_uses_available_vram(tmp_path, monkeypatch, capsys)
     ])
 
     assert result == 0
-    assert "--data.batch_size 13" in capsys.readouterr().out
+    output = capsys.readouterr().out
+    assert "--data.batch_size 13" in output
+    assert "--trainer.devices 1" in output

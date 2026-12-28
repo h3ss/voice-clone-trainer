@@ -92,7 +92,7 @@ def main(argv: list[str] | None = None) -> int:
             max_epochs=args.max_epochs,
             batch_size=batch_size,
             accelerator="gpu" if args.auto_gpu else None,
-            devices=args.gpu_device if args.auto_gpu else None,
+            devices=1 if args.auto_gpu else None,
             length_bucketing=args.auto_gpu,
         )
         if args.dry_run:

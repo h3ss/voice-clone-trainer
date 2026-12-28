@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
+import os
 import subprocess
 import time
 from pathlib import Path
@@ -143,6 +144,7 @@ class TrainingRun:
                 stdout=log,
                 stderr=subprocess.STDOUT,
                 start_new_session=True,
+                env={**os.environ, "CUDA_VISIBLE_DEVICES": str(self.gpu_device)},
             )
             self._write_status("running")
             try:
