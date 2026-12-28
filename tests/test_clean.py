@@ -2,7 +2,7 @@ import math
 import struct
 import wave
 
-from voice_clone_trainer.clean import clean_audio, diarize_audio, select_speaker_turns, SpeakerTurn
+from voice_clone_trainer.clean import clean_audio, diarize_audio, normalize_audio, select_speaker_turns, SpeakerTurn
 
 
 def _write_test_wav(path, sample_rate=8000):
@@ -59,3 +59,14 @@ def test_diarize_audio_keeps_only_selected_speaker(tmp_path):
 
     assert cleaned.duration_seconds < 1.5
     assert cleaned.path.exists()
+
+
+def test_normalize_audio_writes_a_normalized_wav(tmp_path):
+    source = tmp_path / "source.wav"
+    _write_test_wav(source)
+
+    normalized = normalize_audio(source, tmp_path / "normalized", sample_rate=8000)
+
+    assert normalized.path.exists()
+    assert normalized.duration_seconds > 0
+    assert normalized.path.stem.endswith("_normalized")

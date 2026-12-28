@@ -5,10 +5,13 @@ from __future__ import annotations
 import argparse
 import shlex
 import subprocess
+import sys
 
 from .adapters import LJSpeechAdapter, PiperAdapter
 from .clean import AudioCleaner, PyannoteDiarizer
+from .dashboard import serve_dashboard
 from .pipeline import prepare_dataset
+from .review import ReviewSampleGenerator
 from .runtime import TrainingRun, choose_batch_size, read_gpu_memory
 from .transcribe import CohereTranscriber, FasterWhisperTranscriber
 
@@ -35,6 +38,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("--cohere-port", type=int, default=10302)
     prepare.add_argument("--cohere-language", default="auto")
     prepare.add_argument("--clean", action="store_true", help="Reduce noise and trim edge silence")
+    prepare.add_argument("--normalize", action="store_true", help="Normalize cleaned audio to -16 LUFS")
     prepare.add_argument("--diarize-speaker", help="Keep only this pyannote speaker label")
     train = commands.add_parser("train", help="Build or run a model-specific training command")
     train.add_argument("dataset", help="Prepared dataset directory")
@@ -55,11 +59,18 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--monitor-interval", type=float, default=5.0)
     train.add_argument("--cpu-threads", type=int, default=4)
     train.add_argument("--dry-run", action="store_true", help="Print the command without running it")
+    dashboard = commands.add_parser("dashboard", help="Serve the local training dashboard")
+    dashboard.add_argument("run_dir", help="Training run directory")
+    dashboard.add_argument("--host", default="0.0.0.0")
+    dashboard.add_argument("--port", type=int, default=16007)
     return parser
 
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if args.command == "dashboard":
+        serve_dashboard(args.run_dir, host=args.host, port=args.port)
+        return 0
     if args.command == "prepare":
         transcriber = None
         if args.transcriber == "faster-whisper":
@@ -70,7 +81,7 @@ def main(argv: list[str] | None = None) -> int:
                 args.cohere_port,
                 args.cohere_language,
             )
-        cleaner = AudioCleaner(sample_rate=args.sample_rate or 16000) if args.clean else None
+        cleaner = AudioCleaner(sample_rate=args.sample_rate or 16000, normalize=args.normalize) if args.clean or args.normalize else None
         diarizer = PyannoteDiarizer() if args.diarize_speaker else None
         adapter = (
             PiperAdapter(sample_rate=args.sample_rate)
@@ -122,16 +133,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.dry_run:
             print(shlex.join(command))
             return 0
-        if args.auto_gpu:
-            return TrainingRun(
-                command,
-                args.output,
-                gpu_device=args.gpu_device,
-                monitor_interval=args.monitor_interval,
-                cpu_threads=args.cpu_threads,
-            ).run()
-        subprocess.run(command, check=True)
-        return 0
+        review_generator = ReviewSampleGenerator(
+            args.output,
+            args.dataset,
+            python_executable=sys.executable,
+        )
+        return TrainingRun(
+            command,
+            args.output,
+            gpu_device=args.gpu_device,
+            monitor_interval=args.monitor_interval,
+            cpu_threads=args.cpu_threads,
+            review_generator=review_generator,
+        ).run()
     return 2
 
 

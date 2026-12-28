@@ -24,3 +24,6 @@ voice-clone = "voice_clone_trainer.cli:main"
 [tool.setuptools.packages.find]
 where = ["."]
 include = ["voice_clone_trainer*"]
+
+[tool.setuptools.package-data]
+voice_clone_trainer = ["templates/*.html"]

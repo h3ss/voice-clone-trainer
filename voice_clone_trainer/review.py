@@ -1,0 +1,117 @@
+"""Generate fixed review phrases whenever a training checkpoint is saved."""
+
+from __future__ import annotations
+
+import csv
+import json
+import subprocess
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Callable, Sequence
+
+
+REVIEW_PHRASE_CANDIDATES = (
+    "The quick brown fox jumps over the lazy dog.",
+    "This sentence was written specifically for voice evaluation.",
+    "Hello, I am ready to begin a new test.",
+    "Aperture Science laboratories, est. 2008.",
+    "The future is waiting for you.",
+    "Can you hear me now?",
+    "This is not part of the training transcript.",
+)
+
+
+def _normalized(text: str) -> str:
+    return " ".join(text.lower().split())
+
+
+def _training_texts(dataset_dir: Path) -> set[str]:
+    metadata = dataset_dir / "metadata.csv"
+    if not metadata.exists():
+        return set()
+    texts = set()
+    with metadata.open("r", encoding="utf-8-sig", newline="") as handle:
+        for row in csv.reader(handle, delimiter="|"):
+            if row:
+                texts.add(_normalized(row[-1]))
+    return texts
+
+
+def select_review_phrases(
+    dataset_dir: str | Path,
+    candidates: Sequence[str] = REVIEW_PHRASE_CANDIDATES,
+) -> list[str]:
+    """Choose three phrases that do not occur in the training metadata."""
+    existing = _training_texts(Path(dataset_dir))
+    selected = [phrase for phrase in candidates if _normalized(phrase) not in existing]
+    if len(selected) < 3:
+        raise ValueError("Need at least three review phrases outside the training data")
+    return selected[:3]
+
+
+class ReviewSampleGenerator:
+    """Run Piper inference against a newly saved checkpoint."""
+
+    def __init__(
+        self,
+        run_dir: str | Path,
+        dataset_dir: str | Path,
+        *,
+        python_executable: str,
+        phrases: Sequence[str] | None = None,
+        runner: Callable[[Sequence[str], str], None] | None = None,
+        env: dict[str, str] | None = None,
+    ) -> None:
+        self.run_dir = Path(run_dir)
+        self.dataset_dir = Path(dataset_dir)
+        self.python_executable = python_executable
+        self.phrases = list(phrases) if phrases is not None else select_review_phrases(self.dataset_dir)
+        if len(self.phrases) < 3:
+            raise ValueError("Review generation requires at least three phrases")
+        self.phrases = self.phrases[:3]
+        self.env = env
+        self.runner = runner or self._default_runner
+
+    def _default_runner(self, command: Sequence[str], input_text: str) -> None:
+        subprocess.run(
+            list(command),
+            input=input_text,
+            capture_output=True,
+            text=True,
+            check=True,
+            env=self.env,
+        )
+
+    def generate(self, checkpoint: str | Path) -> Path:
+        checkpoint = Path(checkpoint)
+        config = self.run_dir / "config.json"
+        if not checkpoint.is_file() or not config.is_file():
+            raise FileNotFoundError(f"Review generation needs a checkpoint and config: {checkpoint}, {config}")
+        stamp = int(time.time() * 1000)
+        output_dir = self.run_dir / "review_samples" / f"{checkpoint.stem}_{stamp}"
+        output_dir.mkdir(parents=True, exist_ok=True)
+        command = [
+            self.python_executable,
+            "-m",
+            "piper_tts.train.infer_torch",
+            "--checkpoint",
+            str(checkpoint),
+            "--config",
+            str(config),
+            "--output-dir",
+            str(output_dir),
+        ]
+        input_text = "".join(json.dumps({"text": phrase}) + "\n" for phrase in self.phrases)
+        self.runner(command, input_text)
+        files = sorted(output_dir.glob("*.wav"))
+        if not files:
+            raise RuntimeError(f"Piper inference produced no review audio in {output_dir}")
+        manifest = {
+            "checkpoint": str(checkpoint),
+            "phrases": self.phrases,
+            "created_at": datetime.now(timezone.utc).isoformat(),
+            "files": [str(path) for path in files],
+        }
+        (output_dir / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        return output_dir

@@ -69,12 +69,15 @@ class TrainingRun:
         gpu_device: int = 0,
         monitor_interval: float = 5.0,
         cpu_threads: int | None = None,
+        review_generator=None,
     ) -> None:
         self.command = list(command)
         self.run_dir = Path(run_dir)
         self.gpu_device = gpu_device
         self.monitor_interval = monitor_interval
         self.cpu_threads = cpu_threads
+        self.review_generator = review_generator
+        self._last_checkpoint_signature = None
         self.process: subprocess.Popen | None = None
 
     @property
@@ -129,6 +132,34 @@ class TrainingRun:
         with self.progress_path.open("a", encoding="utf-8") as progress:
             progress.write(line)
 
+    @property
+    def stop_requested_path(self) -> Path:
+        return self.run_dir / "stop_requested"
+
+    def request_stop(self) -> None:
+        """Ask the monitor loop to terminate the trainer gracefully."""
+        self.run_dir.mkdir(parents=True, exist_ok=True)
+        self.stop_requested_path.touch()
+
+    def _check_review_samples(self) -> None:
+        if self.review_generator is None:
+            return
+        checkpoints = list(self.run_dir.glob("lightning_logs/**/checkpoints/*.ckpt"))
+        if not checkpoints:
+            return
+        checkpoint = max(checkpoints, key=lambda path: path.stat().st_mtime_ns)
+        stat = checkpoint.stat()
+        signature = (str(checkpoint), stat.st_mtime_ns, stat.st_size)
+        if signature == self._last_checkpoint_signature:
+            return
+        try:
+            self.review_generator.generate(checkpoint)
+        except Exception as error:  # Review audio must not stop training.
+            with self.log_path.open("a", encoding="utf-8") as log:
+                log.write(f"Review sample generation failed for {checkpoint}: {error}\n")
+            return
+        self._last_checkpoint_signature = signature
+
     def stop(self) -> None:
         if self.process is not None and self.process.poll() is None:
             self.process.terminate()
@@ -145,6 +176,8 @@ class TrainingRun:
             if self.cpu_threads is not None:
                 for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
                     env[variable] = str(self.cpu_threads)
+            if self.review_generator is not None and hasattr(self.review_generator, "env"):
+                self.review_generator.env = env
             self.process = subprocess.Popen(
                 self.command,
                 stdout=log,
@@ -153,13 +186,21 @@ class TrainingRun:
                 env=env,
             )
             self._write_status("running")
+            stopped = False
             try:
                 while self.process.poll() is None:
+                    if self.stop_requested_path.exists():
+                        self.stop()
+                        stopped = True
+                        break
+                    self._check_review_samples()
                     self._write_progress()
                     time.sleep(self.monitor_interval)
                 self._write_progress()
             except KeyboardInterrupt:
                 self.stop()
+                stopped = True
             returncode = self.process.wait()
-            self._write_status("completed" if returncode == 0 else "failed", returncode)
+            state = "stopped" if stopped else ("completed" if returncode == 0 else "failed")
+            self._write_status(state, returncode)
             return returncode

@@ -8,6 +8,9 @@ A modular, local Python pipeline for preparing voice-cloning datasets and handin
 - Reads same-stem `.txt` or `.transcript.txt` sidecar transcripts.
 - Optionally transcribes missing audio with `faster-whisper` or a local Wyoming Cohere Transcribe 2 service.
 - Cleans audio with FFmpeg noise reduction and edge-silence trimming.
+- Optionally normalizes cleaned clips to -16 LUFS with a -1.5 dBTP ceiling.
+- Generates three out-of-dataset review phrases whenever a checkpoint is saved.
+- Serves a local dashboard with recent review audio, TensorBoard loss history, ETA, and stop control.
 - Optionally keeps only a selected speaker with pyannote diarization.
 - Extracts a single speaker from Hugging Face parquet shards without unpacking the full corpus.
 - Splits long recordings into speech-aware clips with a maximum duration and resamples them to a target rate.
@@ -53,7 +56,24 @@ For a multi-speaker recording, install the `diarization` extra and select a pyan
   --transcriber cohere
 ```
 
-The output contains `clips/`, `metadata.csv`, `clips.jsonl`, and adapter-specific files. Existing sidecar transcripts are preferred; ASR is used for missing transcripts. Cleaning and diarization outputs are retained under `cleaned/` and `diarized/` for inspection.
+The output contains `clips/`, `metadata.csv`, `clips.jsonl`, and adapter-specific files. Existing sidecar transcripts are preferred; ASR is used for missing transcripts. Cleaning and diarization outputs are retained under `cleaned/` and `diarized/` for inspection. Add `--normalize` to apply two-pass loudness normalization to the cleaned clips.
+
+## Dashboard and checkpoint review
+
+Start the local dashboard with:
+
+```sh
+.venv/bin/voice-clone dashboard runs/glados --host 0.0.0.0 --port 16007
+```
+
+It serves recent checkpoint-review audio, TensorBoard loss history, an ETA, and a Stop button. The Stop button writes `stop_requested`; the training runtime observes it and terminates at its next monitoring pass. Review generation uses Piper inference with three phrases selected from candidates that are absent from the dataset's `metadata.csv`.
+
+For an existing prepared dataset, normalize and filter it with:
+
+```sh
+.venv/bin/python scripts/normalize_dataset.py data/glados/prepared \
+  data/glados/training_v2 --exclude-source potatos --sample-rate 22050
+```
 
 ## Train
 

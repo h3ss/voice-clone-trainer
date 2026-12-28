@@ -60,3 +60,36 @@ def test_training_run_limits_cpu_threads(tmp_path):
 
     assert run.run() == 0
     assert "4" in run.log_path.read_text()
+
+
+def test_training_run_honors_a_stop_request(tmp_path):
+    run = TrainingRun(
+        ["python3", "-c", "import time; time.sleep(30)"],
+        tmp_path,
+        monitor_interval=0.01,
+    )
+    run.request_stop()
+
+    run.run()
+
+    status = json.loads(run.status_path.read_text())
+    assert status["state"] == "stopped"
+
+
+def test_training_run_checks_for_new_review_checkpoints(tmp_path):
+    class FakeReviewGenerator:
+        def __init__(self):
+            self.checkpoints = []
+
+        def generate(self, checkpoint):
+            self.checkpoints.append(checkpoint)
+
+    review = FakeReviewGenerator()
+    run = TrainingRun(["python3"], tmp_path, review_generator=review)
+    checkpoint = tmp_path / "lightning_logs" / "version_0" / "checkpoints" / "last.ckpt"
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_bytes(b"checkpoint")
+
+    run._check_review_samples()
+
+    assert review.checkpoints == [checkpoint]
