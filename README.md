@@ -66,7 +66,7 @@ Start the local dashboard with:
 .venv/bin/voice-clone dashboard runs/glados --host 0.0.0.0 --port 16007
 ```
 
-It serves recent checkpoint-review audio, TensorBoard loss history, an ETA, and a Stop button. The Stop button writes `stop_requested`; the training runtime observes it and terminates at its next monitoring pass. Review generation uses Piper inference with three phrases selected from candidates that are absent from the dataset's `metadata.csv`.
+It serves recent checkpoint-review audio, TensorBoard loss history, an ETA, and a Stop button. The Stop button writes `stop_requested`; the training runtime observes it and terminates at its next monitoring pass. The loss panel has a metric selector and plots each metric against its trainer step. Review clips display their checkpoint step and UTC timestamp. Review generation uses Piper inference with three phrases selected from candidates that are absent from the dataset's `metadata.csv`.
 
 For an existing prepared dataset, normalize and filter it with:
 

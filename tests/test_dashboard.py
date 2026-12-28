@@ -66,6 +66,7 @@ def test_collect_recent_samples_reads_review_manifest(tmp_path):
         "checkpoint": "last.ckpt",
         "phrases": ["One outside phrase.", "Two outside phrase."],
         "created_at": "2026-01-02T03:04:05+00:00",
+        "step": 123,
         "files": [str(audio)],
     }
     (output_dir / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
@@ -75,6 +76,8 @@ def test_collect_recent_samples_reads_review_manifest(tmp_path):
     assert len(samples) == 1
     assert samples[0]["url"] == "/samples/review_samples/last_123/0.wav"
     assert samples[0]["transcript"] == "One outside phrase."
+    assert samples[0]["step"] == 123
+    assert samples[0]["timestamp"] == "2026-01-02T03:04:05+00:00"
 
 
 def test_status_endpoint_reports_training_progress(tmp_path):
@@ -110,6 +113,8 @@ def test_dashboard_page_contains_monitor_controls(tmp_path):
     assert "Loss" in html
     assert "Stop" in html
     assert "review" in html.lower()
+    assert 'id="metric-select"' in html
+    assert "sample-meta" in html
 
 
 def test_loss_endpoint_returns_history_from_run_logs(tmp_path):

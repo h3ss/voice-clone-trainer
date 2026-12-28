@@ -122,6 +122,13 @@ def _sidecar_transcript(audio_path: Path) -> str:
     return ""
 
 
+def _step_from_checkpoint(value: object) -> int | None:
+    if not isinstance(value, str):
+        return None
+    match = re.search(r"(?:epoch|step)=(\d+)", Path(value).name)
+    return int(match.group(1)) if match else None
+
+
 def collect_recent_samples(run_dir: str | Path, limit: int = 6) -> list[dict]:
     """Collect review clips from newest manifests, with sidecar fallback."""
     run_path = Path(run_dir)
@@ -169,6 +176,8 @@ def collect_recent_samples(run_dir: str | Path, limit: int = 6) -> list[dict]:
                 "url": _sample_url(run_path, audio_path),
                 "transcript": transcript or _sidecar_transcript(audio_path),
                 "created_at": data.get("created_at"),
+                "timestamp": data.get("created_at"),
+                "step": data.get("step") if isinstance(data.get("step"), int) else _step_from_checkpoint(data.get("checkpoint")),
                 "checkpoint": data.get("checkpoint"),
             })
             if len(samples) >= limit:
@@ -190,6 +199,8 @@ def collect_recent_samples(run_dir: str | Path, limit: int = 6) -> list[dict]:
                 "url": _sample_url(run_path, audio_path),
                 "transcript": _sidecar_transcript(audio_path),
                 "created_at": None,
+                "timestamp": None,
+                "step": None,
                 "checkpoint": None,
             })
     return samples

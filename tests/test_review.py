@@ -16,7 +16,7 @@ def test_select_review_phrases_excludes_training_text(tmp_path):
 
 
 def test_review_generator_writes_a_manifest(tmp_path):
-    checkpoint = tmp_path / "last.ckpt"
+    checkpoint = tmp_path / "epoch=123-last.ckpt"
     checkpoint.write_bytes(b"checkpoint")
     (tmp_path / "config.json").write_text("{}", encoding="utf-8")
     calls = []
@@ -41,6 +41,7 @@ def test_review_generator_writes_a_manifest(tmp_path):
     manifest = json.loads((output_dir / "manifest.json").read_text())
     assert manifest["phrases"] == generator.phrases
     assert manifest["checkpoint"] == str(checkpoint)
+    assert manifest["step"] == 123
     assert len(calls) == 1
     assert "piper_tts.train.infer_torch" in calls[0][0]
     assert len(calls[0][1].splitlines()) == 3

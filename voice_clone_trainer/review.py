@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import re
 import subprocess
 import time
 from datetime import datetime, timezone
@@ -48,6 +49,26 @@ def select_review_phrases(
     if len(selected) < 3:
         raise ValueError("Need at least three review phrases outside the training data")
     return selected[:3]
+
+
+def _checkpoint_step(checkpoint: Path) -> int | None:
+    """Read the trainer step without making checkpoint metadata mandatory."""
+    match = re.search(r"(?:epoch|step)=(\d+)", checkpoint.name)
+    if match:
+        return int(match.group(1))
+    try:
+        import torch
+
+        data = torch.load(checkpoint, map_location="cpu", weights_only=True)
+    except Exception:
+        return None
+    if not isinstance(data, dict):
+        return None
+    for key in ("global_step", "epoch"):
+        value = data.get(key)
+        if isinstance(value, int):
+            return value
+    return None
 
 
 class ReviewSampleGenerator:
@@ -109,6 +130,7 @@ class ReviewSampleGenerator:
             raise RuntimeError(f"Piper inference produced no review audio in {output_dir}")
         manifest = {
             "checkpoint": str(checkpoint),
+            "step": _checkpoint_step(checkpoint),
             "phrases": self.phrases,
             "created_at": datetime.now(timezone.utc).isoformat(),
             "files": [str(path) for path in files],

@@ -61,11 +61,14 @@
     .panel { padding: 18px; min-width: 0; }
     .panel + .panel { margin-top: 18px; }
     .chart-wrap { position: relative; width: 100%; height: 260px; }
+    .chart-controls { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; color: var(--muted); font-size: .85rem; }
+    .chart-controls select { border: 1px solid var(--border); border-radius: 6px; padding: 5px 8px; background: var(--panel-2); color: var(--text); font: inherit; }
     canvas { display: block; width: 100%; height: 100%; }
     .empty { padding: 24px 8px; color: var(--muted); text-align: center; }
     .samples { display: grid; gap: 12px; }
     .sample { padding: 12px; border-radius: 8px; background: var(--panel-2); }
     .sample p { margin: 0 0 9px; overflow-wrap: anywhere; }
+    .sample-meta { color: var(--muted); font-size: .78rem; }
     audio { display: block; width: 100%; height: 36px; }
     .notice { min-height: 1.5em; margin: 12px 0 0; color: var(--muted); font-size: .85rem; }
     .notice.error { color: var(--danger); }
@@ -112,6 +115,10 @@
     <div class="grid">
       <section class="panel" aria-labelledby="loss-title">
         <h2 id="loss-title">Loss over time</h2>
+        <div class="chart-controls">
+          <label for="metric-select">Metric</label>
+          <select id="metric-select" aria-label="Loss metric"></select>
+        </div>
         <div class="chart-wrap"><canvas id="loss-chart" aria-label="Loss over time graph"></canvas></div>
         <div id="loss-empty" class="empty">No loss data yet. The graph will appear when training logs are available.</div>
       </section>
@@ -127,6 +134,7 @@
   <script>
     const $ = (id) => document.getElementById(id);
     let lossHistory = [];
+    let selectedMetric = "";
     const message = (text, kind = "") => {
       $("message").textContent = text;
       $("message").className = "notice" + (kind ? " " + kind : "");
@@ -144,12 +152,41 @@
       const parts = path.split(/[\\/]/);
       return parts.length > 3 ? `…/${parts.slice(-3).join("/")}` : path;
     };
+    const formatSampleTime = (value) => {
+      if (!value) return "—";
+      const date = new Date(value);
+      return Number.isNaN(date.getTime()) ? value : date.toLocaleString();
+    };
+
+    function updateMetricOptions(history) {
+      const select = $("metric-select");
+      const tags = [...new Set(history.map((item) => item.tag || "loss"))].sort();
+      const previous = select.value || selectedMetric;
+      select.replaceChildren();
+      tags.forEach((tag) => {
+        const option = document.createElement("option");
+        option.value = tag;
+        option.textContent = tag;
+        select.append(option);
+      });
+      const preferred = tags.includes("loss_g") ? "loss_g" : tags[0];
+      select.value = tags.includes(previous) ? previous : preferred || "";
+      selectedMetric = select.value;
+      select.disabled = tags.length === 0;
+    }
 
     function drawLoss(history) {
       lossHistory = history;
+      updateMetricOptions(history);
       const canvas = $("loss-chart");
       const empty = $("loss-empty");
-      const valid = history.filter((item) => Number.isFinite(item.loss));
+      const metric = $("metric-select").value || "loss";
+      const stepValue = (item) => Number(item.step ?? item.epoch ?? 0);
+      const valid = history
+        .filter((item) => (item.tag || "loss") === metric && Number.isFinite(item.loss))
+        .sort((a, b) => stepValue(a) - stepValue(b));
+      $("loss-title").textContent = `Loss over time — ${metric}`;
+      empty.textContent = history.length ? "No data for the selected metric." : "No loss data yet. The graph will appear when training logs are available.";
       empty.hidden = valid.length > 0;
       canvas.hidden = valid.length === 0;
       if (!valid.length) return;
@@ -166,7 +203,12 @@
       let min = Math.min(...losses);
       let max = Math.max(...losses);
       if (min === max) { min -= 1; max += 1; }
-      const x = (index) => pad.left + (valid.length === 1 ? (width - pad.left - pad.right) / 2 : index * (width - pad.left - pad.right) / (valid.length - 1));
+      const steps = valid.map(stepValue);
+      const minStep = Math.min(...steps);
+      const maxStep = Math.max(...steps);
+      const x = (step) => valid.length === 1
+        ? pad.left + (width - pad.left - pad.right) / 2
+        : pad.left + (step - minStep) * (width - pad.left - pad.right) / (maxStep - minStep || 1);
       const y = (loss) => pad.top + (max - loss) * (height - pad.top - pad.bottom) / (max - min);
       ctx.strokeStyle = "#303947";
       ctx.fillStyle = "#9aa7b8";
@@ -181,14 +223,14 @@
       ctx.strokeStyle = "#72a7ff";
       ctx.lineWidth = 2;
       ctx.beginPath();
-      valid.forEach((item, index) => { const px = x(index); const py = y(item.loss); index ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+      valid.forEach((item, index) => { const px = x(stepValue(item)); const py = y(item.loss); index ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
       ctx.stroke();
       ctx.fillStyle = "#72a7ff";
-      valid.forEach((item, index) => { ctx.beginPath(); ctx.arc(x(index), y(item.loss), 3, 0, Math.PI * 2); ctx.fill(); });
+      valid.forEach((item) => { ctx.beginPath(); ctx.arc(x(stepValue(item)), y(item.loss), 3, 0, Math.PI * 2); ctx.fill(); });
       ctx.fillStyle = "#9aa7b8";
-      ctx.fillText(valid[0].epoch ?? valid[0].step ?? "start", pad.left, height - 8);
+      ctx.fillText(String(stepValue(valid[0])), pad.left, height - 8);
       const last = valid[valid.length - 1];
-      const label = last.epoch ?? last.step ?? String(valid.length);
+      const label = String(stepValue(last));
       ctx.fillText(label, Math.max(pad.left, width - pad.right - ctx.measureText(label).width), height - 8);
     }
 
@@ -201,11 +243,16 @@
         card.className = "sample";
         const transcript = document.createElement("p");
         transcript.textContent = sample.transcript || "Transcript unavailable";
+        const metadata = document.createElement("p");
+        metadata.className = "sample-meta";
+        const step = sample.step == null ? "—" : sample.step;
+        const timestamp = formatSampleTime(sample.timestamp || sample.created_at);
+        metadata.textContent = `Step ${step} · ${timestamp}`;
         const audio = document.createElement("audio");
         audio.controls = true;
         audio.preload = "none";
         audio.src = sample.url;
-        card.append(transcript, audio);
+        card.append(transcript, metadata, audio);
         container.append(card);
       });
     }
@@ -237,6 +284,8 @@
         message(`Dashboard update failed: ${error.message}`, "error");
       }
     }
+
+    $("metric-select").addEventListener("change", () => drawLoss(lossHistory));
 
     $("stop-button").addEventListener("click", async () => {
       const button = $("stop-button");
