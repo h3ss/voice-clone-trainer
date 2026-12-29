@@ -8,6 +8,8 @@ import sys
 from pathlib import Path
 from typing import Sequence
 
+import yaml
+
 from .models import PreparedClip
 
 
@@ -93,7 +95,97 @@ class PiperAdapter(LJSpeechAdapter):
         return command
 
 
-ADAPTERS = {"ljspeech": LJSpeechAdapter, "piper": PiperAdapter}
+class StyleTTS2Adapter(LJSpeechAdapter):
+    """Write StyleTTS2's ``file|text|speaker`` training lists."""
+
+    def __init__(self, sample_rate: int = 24000, speaker_id: int = 0) -> None:
+        self.sample_rate = sample_rate
+        self.speaker_id = speaker_id
+
+    def write(self, clips: Sequence[PreparedClip], output_dir: str | Path) -> Path:
+        super().write(clips, output_dir)
+        destination = Path(output_dir)
+        if len(clips) > 1:
+            split = max(1, int(len(clips) * 0.9))
+            train_clips, val_clips = clips[:split], clips[split:]
+        else:
+            train_clips = val_clips = clips
+
+        def lines(selected: Sequence[PreparedClip]) -> str:
+            result = []
+            for clip in selected:
+                relative_path = Path(os.path.relpath(clip.path, destination)).as_posix()
+                result.append(f"{relative_path}|{normalize_text(clip.text)}|{self.speaker_id}\n")
+            return "".join(result)
+
+        train_list = destination / "train_list.txt"
+        train_list.write_text(lines(train_clips), encoding="utf-8")
+        (destination / "val_list.txt").write_text(lines(val_clips), encoding="utf-8")
+        from .review import REVIEW_PHRASE_CANDIDATES
+        (destination / "OOD_texts.txt").write_text(
+            "\n".join(REVIEW_PHRASE_CANDIDATES) + "\n", encoding="utf-8"
+        )
+        return train_list
+
+    def training_command(
+        self,
+        dataset_dir: str | Path,
+        output_dir: str | Path,
+        *,
+        repo: str | Path,
+        config_path: str | Path,
+        warmstart_ckpt: str | Path | None = None,
+        resume_from: str | Path | None = None,
+        max_epochs: int | None = None,
+        batch_size: int = 8,
+    ) -> list[str]:
+        """Build a StyleTTS2 finetuning command with a run-specific config."""
+        repo_path = Path(repo).expanduser().resolve()
+        dataset = Path(dataset_dir).expanduser().resolve()
+        run = Path(output_dir).expanduser().resolve()
+        source_config = Path(config_path).expanduser()
+        if not source_config.is_absolute():
+            source_config = repo_path / source_config
+        config = yaml.safe_load(source_config.read_text(encoding="utf-8"))
+        if not isinstance(config, dict):
+            raise ValueError(f"StyleTTS2 config must contain a mapping: {source_config}")
+
+        config["log_dir"] = str(run / "Models")
+        config["batch_size"] = batch_size
+        if max_epochs is not None:
+            config["epochs"] = max_epochs
+        if warmstart_ckpt is not None:
+            config["pretrained_model"] = str(Path(warmstart_ckpt).expanduser().resolve())
+            config["second_stage_load_pretrained"] = True
+        if resume_from is not None:
+            config["pretrained_model"] = str(Path(resume_from).expanduser().resolve())
+            config["second_stage_load_pretrained"] = True
+            config["load_only_params"] = False
+        data_params = config.setdefault("data_params", {})
+        data_params.update({
+            "train_data": str(dataset / "train_list.txt"),
+            "val_data": str(dataset / "val_list.txt"),
+            "root_path": str(dataset),
+            "OOD_data": str(dataset / "OOD_texts.txt"),
+        })
+        config.setdefault("preprocess_params", {})["sr"] = self.sample_rate
+        for key in ("F0_path", "ASR_config", "ASR_path", "PLBERT_dir"):
+            value = config.get(key)
+            if value and not os.path.isabs(value):
+                config[key] = str(repo_path / value)
+
+        run.mkdir(parents=True, exist_ok=True)
+        run_config = run / "styletts2_config.json"
+        run_config.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        return [
+            sys.executable,
+            str(repo_path / "train_finetune.py"),
+            "--config_path",
+            str(run_config),
+        ]
+
+
+ADAPTERS = {"ljspeech": LJSpeechAdapter, "piper": PiperAdapter, "styletts2": StyleTTS2Adapter}
 
 
 def get_adapter(name: str) -> LJSpeechAdapter:

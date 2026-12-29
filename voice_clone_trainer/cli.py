@@ -7,7 +7,7 @@ import shlex
 import subprocess
 import sys
 
-from .adapters import LJSpeechAdapter, PiperAdapter
+from .adapters import LJSpeechAdapter, PiperAdapter, StyleTTS2Adapter
 from .clean import AudioCleaner, PyannoteDiarizer
 from .dashboard import serve_dashboard
 from .pipeline import prepare_dataset
@@ -22,9 +22,9 @@ def build_parser() -> argparse.ArgumentParser:
     prepare = commands.add_parser("prepare", help="Prepare audio and transcripts for TTS training")
     prepare.add_argument("input", help="Audio file or directory")
     prepare.add_argument("output", help="Output directory")
-    prepare.add_argument("--adapter", choices=("ljspeech", "piper"), default="ljspeech")
+    prepare.add_argument("--adapter", choices=("ljspeech", "piper", "styletts2"), default="ljspeech")
     prepare.add_argument("--max-seconds", type=float, default=10.0)
-    prepare.add_argument("--sample-rate", type=int, default=22050)
+    prepare.add_argument("--sample-rate", type=int)
     prepare.add_argument("--source", help="Optional source label for all clips")
     prepare.add_argument(
         "--transcriber",
@@ -43,14 +43,16 @@ def build_parser() -> argparse.ArgumentParser:
     train = commands.add_parser("train", help="Build or run a model-specific training command")
     train.add_argument("dataset", help="Prepared dataset directory")
     train.add_argument("output", help="Training run directory")
-    train.add_argument("--adapter", choices=("piper",), default="piper")
-    train.add_argument("--sample-rate", type=int, default=22050)
+    train.add_argument("--adapter", choices=("piper", "styletts2"), default="piper")
+    train.add_argument("--styletts2-repo", default="~/StyleTTS2")
+    train.add_argument("--styletts2-config", default="Configs/config_ft.yml")
+    train.add_argument("--sample-rate", type=int)
     train.add_argument("--language", default="en-us")
     train.add_argument("--voice-name", default="glados")
     train.add_argument("--warmstart-ckpt")
     train.add_argument("--resume-from", help="Resume optimizer and scheduler state from a checkpoint")
     train.add_argument("--max-epochs", type=int)
-    train.add_argument("--batch-size", type=int, default=32)
+    train.add_argument("--batch-size", type=int)
     train.add_argument("--auto-gpu", action="store_true", help="Choose batch size from free VRAM")
     train.add_argument("--gpu-device", type=int, default=0)
     train.add_argument("--memory-reserve-mib", type=int, default=2048)
@@ -81,19 +83,21 @@ def main(argv: list[str] | None = None) -> int:
                 args.cohere_port,
                 args.cohere_language,
             )
-        cleaner = AudioCleaner(sample_rate=args.sample_rate or 16000, normalize=args.normalize) if args.clean or args.normalize else None
+        sample_rate = args.sample_rate or (24000 if args.adapter == "styletts2" else 22050)
+        cleaner = AudioCleaner(sample_rate=sample_rate, normalize=args.normalize) if args.clean or args.normalize else None
         diarizer = PyannoteDiarizer() if args.diarize_speaker else None
-        adapter = (
-            PiperAdapter(sample_rate=args.sample_rate)
-            if args.adapter == "piper"
-            else LJSpeechAdapter()
-        )
+        if args.adapter == "piper":
+            adapter = PiperAdapter(sample_rate=sample_rate)
+        elif args.adapter == "styletts2":
+            adapter = StyleTTS2Adapter(sample_rate=sample_rate)
+        else:
+            adapter = LJSpeechAdapter()
         clips = prepare_dataset(
             args.input,
             args.output,
             adapter=adapter,
             max_seconds=args.max_seconds,
-            sample_rate=args.sample_rate,
+            sample_rate=sample_rate,
             transcriber=transcriber,
             source=args.source,
             cleaner=cleaner,
@@ -103,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Prepared {len(clips)} clips in {args.output}")
         return 0
     if args.command == "train":
+        sample_rate = args.sample_rate or (24000 if args.adapter == "styletts2" else 22050)
         batch_size = args.batch_size
         if args.auto_gpu:
             memory = read_gpu_memory(args.gpu_device)
@@ -115,21 +120,37 @@ def main(argv: list[str] | None = None) -> int:
             print(
                 f"Auto-selected batch size {batch_size} with {memory.free_mib} MiB free on GPU {args.gpu_device}"
             )
-        adapter = PiperAdapter(sample_rate=args.sample_rate, language=args.language, voice_name=args.voice_name)
-        command = adapter.training_command(
-            args.dataset,
-            args.output,
-            warmstart_ckpt=args.warmstart_ckpt,
-            max_epochs=args.max_epochs,
-            batch_size=batch_size,
-            accelerator="gpu" if args.auto_gpu else None,
-            devices=1 if args.auto_gpu else None,
-            length_bucketing=args.auto_gpu,
-        )
+        if batch_size is None:
+            batch_size = 8 if args.adapter == "styletts2" else 32
+        if args.adapter == "styletts2":
+            adapter = StyleTTS2Adapter(sample_rate=sample_rate)
+            command = adapter.training_command(
+                args.dataset,
+                args.output,
+                repo=args.styletts2_repo,
+                config_path=args.styletts2_config,
+                warmstart_ckpt=args.warmstart_ckpt,
+                resume_from=args.resume_from,
+                max_epochs=args.max_epochs,
+                batch_size=batch_size,
+            )
+        else:
+            adapter = PiperAdapter(sample_rate=sample_rate, language=args.language, voice_name=args.voice_name)
+            command = adapter.training_command(
+                args.dataset,
+                args.output,
+                warmstart_ckpt=args.warmstart_ckpt,
+                max_epochs=args.max_epochs,
+                batch_size=batch_size,
+                accelerator="gpu" if args.auto_gpu else None,
+                devices=1 if args.auto_gpu else None,
+                length_bucketing=args.auto_gpu,
+            )
         if args.resume_from:
             if args.warmstart_ckpt:
                 raise ValueError("Use either --warmstart-ckpt or --resume-from, not both")
-            command.extend(["--ckpt_path", args.resume_from])
+            if args.adapter != "styletts2":
+                command.extend(["--ckpt_path", args.resume_from])
         if args.dry_run:
             print(shlex.join(command))
             return 0

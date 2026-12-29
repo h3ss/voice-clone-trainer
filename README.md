@@ -15,7 +15,7 @@ A modular, local Python pipeline for preparing voice-cloning datasets and handin
 - Extracts a single speaker from Hugging Face parquet shards without unpacking the full corpus.
 - Splits long recordings into speech-aware clips with a maximum duration and resamples them to a target rate.
 - Allocates transcripts across clips when sentence counts do not match.
-- Writes LJSpeech metadata, a detailed JSONL manifest, and Piper training configuration/command.
+- Writes LJSpeech metadata, a detailed JSONL manifest, and Piper or StyleTTS2 training configuration/command.
 - Uses adapters so new TTS backends can be added without changing audio preparation.
 
 ## Install and test
@@ -106,6 +106,24 @@ To resume the latest checkpoint with its optimizer and learning-rate state, use 
 ```
 
 PyTorch CPU threading is capped at four threads by default for monitored runs; use `--cpu-threads` to change it. Set `--voice-name samuel` (or another name) when training a different voice; the default remains `glados`.
+
+## StyleTTS2
+
+The StyleTTS2 adapter prepares 24 kHz audio by default and writes `train_list.txt`, `val_list.txt`, `OOD_texts.txt`, and the shared `metadata.csv`. Its training command patches the official finetuning config with the dataset paths, checkpoint, epoch count, and batch size.
+
+Install the official [StyleTTS2 repository](https://github.com/yl4579/StyleTTS2) and its requirements separately, including the pretrained ASR, JDC, and PL-BERT modules. The initial adapter writes normalized transcripts; phonemization should be added before a full IPA-based smoke run.
+
+```sh
+.venv/bin/voice-clone prepare /path/to/audio data/styletts2 --adapter styletts2
+.venv/bin/voice-clone train data/styletts2 runs/glados-styletts2 \
+  --adapter styletts2 \
+  --styletts2-repo /path/to/StyleTTS2 \
+  --styletts2-config Configs/config_ft.yml \
+  --warmstart-ckpt /path/to/LibriTTS/checkpoint.pth \
+  --max-epochs 50 --batch-size 8 --dry-run
+```
+
+Remove `--dry-run` to run the generated command. A one-epoch smoke test and StyleTTS2-specific review/dashboard integration remain before production training.
 
 ## GLaDOS dataset
 
