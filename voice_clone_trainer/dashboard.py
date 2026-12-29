@@ -25,6 +25,8 @@ _NUMBER = r"[-+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][-+]?\d+)?"
 _LOSS_RE = re.compile(rf"(?<![\w])(?:train_)?loss\s*[:=]\s*({_NUMBER})", re.IGNORECASE)
 _EPOCH_RE = re.compile(r"(?<![\w])epoch\s*[:=]\s*(\d+)", re.IGNORECASE)
 _EPOCH_WORD_RE = re.compile(r"(?<![\w])epoch\s+(\d+)(?:\s|/|:|$)", re.IGNORECASE)
+_STYLETTS2_EPOCH_RE = re.compile(r"\bEpoch\s+\[(\d+)\s*/\s*(\d+)\]", re.IGNORECASE)
+_CHECKPOINT_EPOCH_RE = re.compile(r"(?P<prefix>epochs?)_2nd_(?P<number>\d+)", re.IGNORECASE)
 _TIMESTAMP_RE = re.compile(
     r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?"
 )
@@ -56,7 +58,7 @@ def _tensorboard_loss_history(run_path: Path) -> list[dict]:
     except ImportError:
         return []
     history = []
-    for event_path in run_path.glob("lightning_logs/**/events.out.tfevents*"):
+    for event_path in run_path.rglob("events.out.tfevents*"):
         try:
             accumulator = EventAccumulator(str(event_path), size_guidance={"scalars": 10000})
             accumulator.Reload()
@@ -87,7 +89,11 @@ def parse_loss_history(source: str | Path) -> list[dict]:
         loss_match = _LOSS_RE.search(line)
         if loss_match is None:
             continue
-        epoch_match = _EPOCH_RE.search(line) or _EPOCH_WORD_RE.search(line)
+        epoch_match = (
+            _EPOCH_RE.search(line)
+            or _EPOCH_WORD_RE.search(line)
+            or _STYLETTS2_EPOCH_RE.search(line)
+        )
         timestamp_match = _TIMESTAMP_RE.search(line)
         history.append({
             "epoch": int(epoch_match.group(1)) if epoch_match else None,
@@ -122,11 +128,33 @@ def _sidecar_transcript(audio_path: Path) -> str:
     return ""
 
 
+def _checkpoint_epoch_from_name(value: str) -> int | None:
+    """Return the completed epoch encoded in a trainer checkpoint name."""
+    match = re.search(r"(?:epoch|step)=(\d+)", Path(value).name)
+    if match:
+        return int(match.group(1))
+    match = _CHECKPOINT_EPOCH_RE.search(Path(value).name)
+    if match is None:
+        return None
+    epoch = int(match.group("number"))
+    # StyleTTS2 saves zero-based epoch_2nd_* files after completing an epoch.
+    return epoch + 1 if match.group("prefix").lower() == "epoch" else epoch
+
+
+def _checkpoint_paths(run_path: Path) -> list[Path]:
+    try:
+        return [
+            path for path in run_path.rglob("*")
+            if path.is_file() and path.suffix.lower() in {".ckpt", ".pth"}
+        ]
+    except OSError:
+        return []
+
+
 def _step_from_checkpoint(value: object) -> int | None:
     if not isinstance(value, str):
         return None
-    match = re.search(r"(?:epoch|step)=(\d+)", Path(value).name)
-    return int(match.group(1)) if match else None
+    return _checkpoint_epoch_from_name(value)
 
 
 _SAMPLE_STEP_CACHE: dict[tuple[str, int], int | None] = {}
@@ -296,12 +324,7 @@ def _elapsed_seconds(run_path: Path, status: dict) -> float | None:
 
 
 def _latest_checkpoint(run_path: Path) -> str | None:
-    checkpoint_root = run_path / "lightning_logs"
-    search_root = checkpoint_root if checkpoint_root.is_dir() else run_path
-    try:
-        checkpoints = [path for path in search_root.rglob("*.ckpt") if path.is_file()]
-    except OSError:
-        return None
+    checkpoints = _checkpoint_paths(run_path)
     if not checkpoints:
         return None
     try:
@@ -312,14 +335,12 @@ def _latest_checkpoint(run_path: Path) -> str | None:
 
 
 def _checkpoint_epochs(run_path: Path) -> list[tuple[int, float]]:
-    checkpoint_root = run_path / "lightning_logs"
-    search_root = checkpoint_root if checkpoint_root.is_dir() else run_path
     entries = []
-    for path in search_root.rglob("*.ckpt"):
-        match = re.search(r"epoch=(\d+)", path.name)
-        if match:
+    for path in _checkpoint_paths(run_path):
+        epoch = _checkpoint_epoch_from_name(path.name)
+        if epoch is not None:
             try:
-                entries.append((int(match.group(1)), path.stat().st_mtime))
+                entries.append((epoch, path.stat().st_mtime))
             except OSError:
                 continue
     return sorted(entries)
@@ -340,6 +361,17 @@ def _eta_from_checkpoints(run_path: Path, max_epochs: int | None) -> float | Non
     return seconds * max(0, max_epochs - last_epoch) / epoch_delta
 
 
+def _config_max_epochs(run_path: Path) -> int | None:
+    """Read the epoch limit from a generated StyleTTS2 run config."""
+    try:
+        config = json.loads(_read_text(run_path / "styletts2_config.json"))
+    except (ValueError, TypeError):
+        return None
+    if isinstance(config, dict):
+        return _as_int(config.get("epochs"))
+    return None
+
+
 def _run_status(run_dir: str | Path) -> dict:
     run_path = Path(run_dir).resolve()
     status = _read_status(run_path)
@@ -347,7 +379,7 @@ def _run_status(run_dir: str | Path) -> dict:
     logged_epochs = []
     for name in ("training.log", "progress.log"):
         text = _read_text(run_path / name)
-        for pattern in (_EPOCH_RE, _EPOCH_WORD_RE):
+        for pattern in (_EPOCH_RE, _EPOCH_WORD_RE, _STYLETTS2_EPOCH_RE):
             logged_epochs.extend(int(match.group(1)) for match in pattern.finditer(text))
     history_epochs = [entry["epoch"] for entry in history if entry.get("epoch") is not None]
     current_epoch = _as_int(status.get("current_epoch", status.get("epoch")))
@@ -359,6 +391,8 @@ def _run_status(run_dir: str | Path) -> dict:
     max_epochs = _as_int(status.get("max_epochs"))
     if max_epochs is None:
         max_epochs = _as_int(_command_option(status.get("command"), "--trainer.max_epochs"))
+    if max_epochs is None:
+        max_epochs = _config_max_epochs(run_path)
     state = str(status.get("state") or "unknown")
     eta = None
     if state in {"completed", "failed"}:

@@ -238,3 +238,30 @@ def test_eta_from_checkpoints_uses_epoch_rate(tmp_path):
     os.utime(second, (200, 200))
 
     assert _eta_from_checkpoints(tmp_path, 40) == 200
+
+
+def test_parse_loss_history_extracts_styletts2_log_format():
+    history = parse_loss_history(
+        "Epoch [3/50], Step [10/100], Loss: 0.12345, Disc Loss: 0.5\n"
+    )
+
+    assert history == [{"epoch": 3, "loss": 0.12345, "timestamp": None}]
+
+
+def test_status_endpoint_reads_styletts2_config_and_checkpoints(tmp_path):
+    (tmp_path / "status.json").write_text(json.dumps({
+        "state": "running",
+        "command": ["python", "train_finetune.py", "--config_path", "styletts2_config.json"],
+    }), encoding="utf-8")
+    (tmp_path / "styletts2_config.json").write_text(json.dumps({"epochs": 7}), encoding="utf-8")
+    checkpoint = tmp_path / "Models" / "epoch_2nd_00002.pth"
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_bytes(b"checkpoint")
+
+    with running_server(tmp_path) as base_url:
+        with urlopen(base_url + "/api/status") as response:
+            payload = json.load(response)
+
+    assert payload["current_epoch"] == 3
+    assert payload["max_epochs"] == 7
+    assert payload["latest_checkpoint"] == str(checkpoint)

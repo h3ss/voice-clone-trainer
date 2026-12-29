@@ -144,7 +144,10 @@ class TrainingRun:
     def _check_review_samples(self) -> None:
         if self.review_generator is None:
             return
-        checkpoints = list(self.run_dir.glob("lightning_logs/**/checkpoints/*.ckpt"))
+        checkpoints = [
+            path for path in self.run_dir.rglob("*")
+            if path.is_file() and path.suffix.lower() in {".ckpt", ".pth"}
+        ]
         if not checkpoints:
             return
         checkpoint = max(checkpoints, key=lambda path: path.stat().st_mtime_ns)

@@ -56,6 +56,10 @@ def _checkpoint_step(checkpoint: Path) -> int | None:
     match = re.search(r"(?:epoch|step)=(\d+)", checkpoint.name)
     if match:
         return int(match.group(1))
+    match = re.search(r"(?P<prefix>epochs?)_2nd_(?P<number>\d+)", checkpoint.name)
+    if match:
+        epoch = int(match.group("number"))
+        return epoch + 1 if match.group("prefix").lower() == "epoch" else epoch
     try:
         import torch
 
@@ -71,6 +75,23 @@ def _checkpoint_step(checkpoint: Path) -> int | None:
     return None
 
 
+def _first_reference_audio(dataset_dir: Path) -> Path | None:
+    metadata = dataset_dir / "metadata.csv"
+    if metadata.is_file():
+        with metadata.open("r", encoding="utf-8-sig", newline="") as handle:
+            for row in csv.reader(handle, delimiter="|"):
+                if row:
+                    candidate = Path(row[0])
+                    if not candidate.is_absolute():
+                        candidate = dataset_dir / candidate
+                    if candidate.is_file():
+                        return candidate
+    clips = dataset_dir / "clips"
+    if clips.is_dir():
+        return next((path for path in sorted(clips.glob("*.wav")) if path.is_file()), None)
+    return None
+
+
 class ReviewSampleGenerator:
     """Run Piper inference against a newly saved checkpoint."""
 
@@ -83,10 +104,16 @@ class ReviewSampleGenerator:
         phrases: Sequence[str] | None = None,
         runner: Callable[[Sequence[str], str], None] | None = None,
         env: dict[str, str] | None = None,
+        adapter: str = "piper",
+        styletts2_repo: str | Path | None = None,
     ) -> None:
         self.run_dir = Path(run_dir)
         self.dataset_dir = Path(dataset_dir)
         self.python_executable = python_executable
+        self.adapter = adapter
+        self.styletts2_repo = (
+            Path(styletts2_repo).expanduser().resolve() if styletts2_repo is not None else None
+        )
         self.phrases = list(phrases) if phrases is not None else select_review_phrases(self.dataset_dir)
         if len(self.phrases) < 3:
             raise ValueError("Review generation requires at least three phrases")
@@ -106,29 +133,50 @@ class ReviewSampleGenerator:
 
     def generate(self, checkpoint: str | Path) -> Path:
         checkpoint = Path(checkpoint)
-        config = self.run_dir / "config.json"
+        config = self.run_dir / (
+            "styletts2_config.json" if self.adapter == "styletts2" else "config.json"
+        )
         if not checkpoint.is_file() or not config.is_file():
             raise FileNotFoundError(f"Review generation needs a checkpoint and config: {checkpoint}, {config}")
         stamp = int(time.time() * 1000)
         output_dir = self.run_dir / "review_samples" / f"{checkpoint.stem}_{stamp}"
         output_dir.mkdir(parents=True, exist_ok=True)
-        command = [
-            self.python_executable,
-            "-m",
-            "piper_tts.train.infer_torch",
-            "--checkpoint",
-            str(checkpoint),
-            "--config",
-            str(config),
-            "--output-dir",
-            str(output_dir),
-        ]
+        if self.adapter == "styletts2":
+            command = [
+                self.python_executable,
+                "-m",
+                "voice_clone_trainer.styletts2_infer",
+                "--checkpoint",
+                str(checkpoint),
+                "--config",
+                str(config),
+                "--output-dir",
+                str(output_dir),
+            ]
+            if self.styletts2_repo is not None:
+                command.extend(["--repo", str(self.styletts2_repo)])
+            reference_audio = _first_reference_audio(self.dataset_dir)
+            if reference_audio is not None:
+                command.extend(["--reference-audio", str(reference_audio)])
+        else:
+            command = [
+                self.python_executable,
+                "-m",
+                "piper_tts.train.infer_torch",
+                "--checkpoint",
+                str(checkpoint),
+                "--config",
+                str(config),
+                "--output-dir",
+                str(output_dir),
+            ]
         input_text = "".join(json.dumps({"text": phrase}) + "\n" for phrase in self.phrases)
         self.runner(command, input_text)
         files = sorted(output_dir.glob("*.wav"))
         if not files:
-            raise RuntimeError(f"Piper inference produced no review audio in {output_dir}")
+            raise RuntimeError(f"{self.adapter} inference produced no review audio in {output_dir}")
         manifest = {
+            "adapter": self.adapter,
             "checkpoint": str(checkpoint),
             "step": _checkpoint_step(checkpoint),
             "phrases": self.phrases,

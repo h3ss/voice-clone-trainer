@@ -66,7 +66,7 @@ Start the local dashboard with:
 .venv/bin/voice-clone dashboard runs/glados --host 0.0.0.0 --port 16007
 ```
 
-It serves recent checkpoint-review audio, TensorBoard loss history, an ETA, and a Stop button. The Stop button writes `stop_requested`; the training runtime observes it and terminates at its next monitoring pass. The loss panel has a metric selector and plots each metric against its trainer step. Review clips display their checkpoint step and UTC timestamp. Review generation uses Piper inference with three phrases selected from candidates that are absent from the dataset's `metadata.csv`.
+It serves recent checkpoint-review audio, TensorBoard loss history, an ETA, and a Stop button. The Stop button writes `stop_requested`; the training runtime observes it and terminates at its next monitoring pass. The loss panel has a metric selector and plots each metric against its trainer step. Review clips display their checkpoint step and UTC timestamp. Review generation uses Piper or StyleTTS2 inference with three phrases selected from candidates that are absent from the dataset's `metadata.csv`; StyleTTS2 review audio uses a clip from the prepared dataset as its style reference.
 
 For an existing prepared dataset, normalize and filter it with:
 
@@ -129,7 +129,7 @@ Use `--phonemize` to convert training and OOD text to IPA with Piper's bundled e
   --max-epochs 50 --batch-size 8 --dry-run
 ```
 
-Remove `--dry-run` to run the generated command. A one-epoch smoke test and StyleTTS2-specific review/dashboard integration remain before production training.
+Remove `--dry-run` to run the generated command. The dashboard recognizes StyleTTS2 `epoch_2nd_*.pth` checkpoints, its `Epoch […], … Loss: …` log format, TensorBoard events under `Models/tensorboard`, and the epoch count in the generated run config. StyleTTS2 review generation uses `voice_clone_trainer.styletts2_infer` with a reference clip from the prepared dataset.
 
 ## GLaDOS dataset
 

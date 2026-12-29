@@ -93,3 +93,22 @@ def test_training_run_checks_for_new_review_checkpoints(tmp_path):
     run._check_review_samples()
 
     assert review.checkpoints == [checkpoint]
+
+
+def test_training_run_checks_for_styletts2_review_checkpoints(tmp_path):
+    class FakeReviewGenerator:
+        def __init__(self):
+            self.checkpoints = []
+
+        def generate(self, checkpoint):
+            self.checkpoints.append(checkpoint)
+
+    review = FakeReviewGenerator()
+    run = TrainingRun(["python3"], tmp_path, review_generator=review)
+    checkpoint = tmp_path / "Models" / "epoch_2nd_00002.pth"
+    checkpoint.parent.mkdir(parents=True)
+    checkpoint.write_bytes(b"checkpoint")
+
+    run._check_review_samples()
+
+    assert review.checkpoints == [checkpoint]

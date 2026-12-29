@@ -160,6 +160,8 @@ def main(argv: list[str] | None = None) -> int:
             args.output,
             args.dataset,
             python_executable=sys.executable,
+            adapter=args.adapter,
+            styletts2_repo=args.styletts2_repo if args.adapter == "styletts2" else None,
         )
         return TrainingRun(
             command,
