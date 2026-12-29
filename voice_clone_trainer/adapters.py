@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import json
+import re
 import sys
 from pathlib import Path
 from typing import Callable, Sequence
@@ -11,6 +12,32 @@ from typing import Callable, Sequence
 import yaml
 
 from .models import PreparedClip
+
+
+def _normalize_learning_rates(config: dict) -> None:
+    """Keep scientific-notation learning rates numeric when YAML reloads JSON."""
+    params = config.get("optimizer_params")
+    if not isinstance(params, dict):
+        return
+    for key in ("lr", "bert_lr", "ft_lr"):
+        value = params.get(key)
+        if isinstance(value, str):
+            try:
+                params[key] = float(value)
+            except ValueError:
+                pass
+
+
+def _yaml_compatible_json(config: dict) -> str:
+    """Write JSON numbers in a form PyYAML 1.1 also reads as floats."""
+    text = json.dumps(config, indent=2) + "\n"
+    return re.sub(
+        r"(?P<prefix>:\s*)(?P<mantissa>-?\d+)(?P<exponent>[eE][-+]?\d+)",
+        lambda match: (
+            match.group("prefix") + match.group("mantissa") + ".0" + match.group("exponent")
+        ),
+        text,
+    )
 
 
 def normalize_text(text: str) -> str:
@@ -198,8 +225,9 @@ class StyleTTS2Adapter(LJSpeechAdapter):
                 config[key] = str(repo_path / value)
 
         run.mkdir(parents=True, exist_ok=True)
+        _normalize_learning_rates(config)
         run_config = run / "styletts2_config.json"
-        run_config.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        run_config.write_text(_yaml_compatible_json(config), encoding="utf-8")
         return [
             sys.executable,
             str(repo_path / "train_finetune.py"),

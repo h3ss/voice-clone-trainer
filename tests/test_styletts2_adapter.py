@@ -1,6 +1,7 @@
 import json
 import sys
 
+import yaml
 from pydub import AudioSegment
 
 from voice_clone_trainer.adapters import StyleTTS2Adapter, espeak_phonemizer, get_adapter
@@ -181,3 +182,22 @@ def test_cli_prepare_phonemizes_styletts2(tmp_path):
     train_text = (output / "train_list.txt").read_text()
     assert "ə" in train_text
     assert "Hello world." not in train_text
+
+
+def test_styletts2_adapter_preserves_scientific_learning_rates(tmp_path):
+    repo = tmp_path / "StyleTTS2"
+    repo.mkdir()
+    (repo / "train_finetune.py").touch()
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({
+        "optimizer_params": {"lr": 0.0001, "bert_lr": 1e-05, "ft_lr": 0.0001},
+    }), encoding="utf-8")
+    run = tmp_path / "run"
+
+    StyleTTS2Adapter().training_command(
+        tmp_path / "dataset", run, repo=repo, config_path=config_path
+    )
+
+    generated = yaml.safe_load((run / "styletts2_config.json").read_text())
+    assert generated["optimizer_params"]["bert_lr"] == 1e-05
+    assert isinstance(generated["optimizer_params"]["bert_lr"], float)
