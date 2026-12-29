@@ -6,7 +6,7 @@ import os
 import json
 import sys
 from pathlib import Path
-from typing import Sequence
+from typing import Callable, Sequence
 
 import yaml
 
@@ -16,6 +16,19 @@ from .models import PreparedClip
 def normalize_text(text: str) -> str:
     """Normalize transcript text for line-oriented TTS metadata formats."""
     return " ".join(text.replace("|", "/").split())
+
+
+def espeak_phonemizer(language: str = "en-us") -> Callable[[str], str]:
+    """Return an IPA phonemizer using Piper's bundled eSpeak-ng bridge."""
+    from piper_tts.phonemize_espeak import EspeakPhonemizer
+
+    backend = EspeakPhonemizer()
+
+    def phonemize(text: str) -> str:
+        sentences = backend.phonemize(language, text)
+        return " ".join("".join(sentence) for sentence in sentences)
+
+    return phonemize
 
 
 class LJSpeechAdapter:
@@ -98,9 +111,15 @@ class PiperAdapter(LJSpeechAdapter):
 class StyleTTS2Adapter(LJSpeechAdapter):
     """Write StyleTTS2's ``file|text|speaker`` training lists."""
 
-    def __init__(self, sample_rate: int = 24000, speaker_id: int = 0) -> None:
+    def __init__(
+        self,
+        sample_rate: int = 24000,
+        speaker_id: int = 0,
+        phonemizer: Callable[[str], str] | None = None,
+    ) -> None:
         self.sample_rate = sample_rate
         self.speaker_id = speaker_id
+        self.phonemizer = phonemizer
 
     def write(self, clips: Sequence[PreparedClip], output_dir: str | Path) -> Path:
         super().write(clips, output_dir)
@@ -111,11 +130,15 @@ class StyleTTS2Adapter(LJSpeechAdapter):
         else:
             train_clips = val_clips = clips
 
+        def prepare_text(text: str) -> str:
+            normalized = normalize_text(text)
+            return self.phonemizer(normalized) if self.phonemizer else normalized
+
         def lines(selected: Sequence[PreparedClip]) -> str:
             result = []
             for clip in selected:
                 relative_path = Path(os.path.relpath(clip.path, destination)).as_posix()
-                result.append(f"{relative_path}|{normalize_text(clip.text)}|{self.speaker_id}\n")
+                result.append(f"{relative_path}|{prepare_text(clip.text)}|{self.speaker_id}\n")
             return "".join(result)
 
         train_list = destination / "train_list.txt"
@@ -123,7 +146,7 @@ class StyleTTS2Adapter(LJSpeechAdapter):
         (destination / "val_list.txt").write_text(lines(val_clips), encoding="utf-8")
         from .review import REVIEW_PHRASE_CANDIDATES
         (destination / "OOD_texts.txt").write_text(
-            "\n".join(REVIEW_PHRASE_CANDIDATES) + "\n", encoding="utf-8"
+            "\n".join(prepare_text(text) for text in REVIEW_PHRASE_CANDIDATES) + "\n", encoding="utf-8"
         )
         return train_list
 

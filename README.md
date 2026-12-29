@@ -111,10 +111,16 @@ PyTorch CPU threading is capped at four threads by default for monitored runs; u
 
 The StyleTTS2 adapter prepares 24 kHz audio by default and writes `train_list.txt`, `val_list.txt`, `OOD_texts.txt`, and the shared `metadata.csv`. Its training command patches the official finetuning config with the dataset paths, checkpoint, epoch count, and batch size.
 
-Install the official [StyleTTS2 repository](https://github.com/yl4579/StyleTTS2) and its requirements separately, including the pretrained ASR, JDC, and PL-BERT modules. The initial adapter writes normalized transcripts; phonemization should be added before a full IPA-based smoke run.
+Install the optional `styletts2` extra and the official [StyleTTS2 repository](https://github.com/yl4579/StyleTTS2) with its requirements, including the pretrained ASR, JDC, and PL-BERT modules:
 
 ```sh
-.venv/bin/voice-clone prepare /path/to/audio data/styletts2 --adapter styletts2
+uv pip install --python .venv/bin/python -e '.[styletts2]'
+```
+
+Use `--phonemize` to convert training and OOD text to IPA with Piper's bundled eSpeak-ng bridge; no separate system eSpeak installation is required. The shared `metadata.csv` remains raw normalized text for review-phrase selection.
+
+```sh
+.venv/bin/voice-clone prepare /path/to/audio data/styletts2 --adapter styletts2 --phonemize
 .venv/bin/voice-clone train data/styletts2 runs/glados-styletts2 \
   --adapter styletts2 \
   --styletts2-repo /path/to/StyleTTS2 \

@@ -7,7 +7,7 @@ import shlex
 import subprocess
 import sys
 
-from .adapters import LJSpeechAdapter, PiperAdapter, StyleTTS2Adapter
+from .adapters import LJSpeechAdapter, PiperAdapter, StyleTTS2Adapter, espeak_phonemizer
 from .clean import AudioCleaner, PyannoteDiarizer
 from .dashboard import serve_dashboard
 from .pipeline import prepare_dataset
@@ -23,6 +23,7 @@ def build_parser() -> argparse.ArgumentParser:
     prepare.add_argument("input", help="Audio file or directory")
     prepare.add_argument("output", help="Output directory")
     prepare.add_argument("--adapter", choices=("ljspeech", "piper", "styletts2"), default="ljspeech")
+    prepare.add_argument("--phonemize", action="store_true", help="Phonemize StyleTTS2 text with eSpeak-ng")
     prepare.add_argument("--max-seconds", type=float, default=10.0)
     prepare.add_argument("--sample-rate", type=int)
     prepare.add_argument("--source", help="Optional source label for all clips")
@@ -89,7 +90,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.adapter == "piper":
             adapter = PiperAdapter(sample_rate=sample_rate)
         elif args.adapter == "styletts2":
-            adapter = StyleTTS2Adapter(sample_rate=sample_rate)
+            phonemizer = espeak_phonemizer() if args.phonemize else None
+            adapter = StyleTTS2Adapter(sample_rate=sample_rate, phonemizer=phonemizer)
         else:
             adapter = LJSpeechAdapter()
         clips = prepare_dataset(

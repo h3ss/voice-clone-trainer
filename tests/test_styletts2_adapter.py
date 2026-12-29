@@ -3,7 +3,7 @@ import sys
 
 from pydub import AudioSegment
 
-from voice_clone_trainer.adapters import StyleTTS2Adapter, get_adapter
+from voice_clone_trainer.adapters import StyleTTS2Adapter, espeak_phonemizer, get_adapter
 from voice_clone_trainer.cli import main
 from voice_clone_trainer.models import PreparedClip
 
@@ -138,3 +138,46 @@ def test_cli_styletts2_resume_patches_config(tmp_path, capsys):
     assert generated["pretrained_model"] == "/tmp/last.pth"
     assert generated["load_only_params"] is False
     assert "--ckpt_path" not in capsys.readouterr().out
+
+
+def test_styletts2_adapter_phonemizes_training_and_ood_text(tmp_path):
+    output = tmp_path / "prepared"
+    audio = output / "clips" / "line.wav"
+    audio.parent.mkdir(parents=True)
+    audio.touch()
+    clip = PreparedClip(audio, "Hello world.", tmp_path / "source.wav", 1.0)
+
+    StyleTTS2Adapter(phonemizer=lambda text: "həloʊ").write([clip], output)
+
+    assert (output / "train_list.txt").read_text() == "clips/line.wav|həloʊ|0\n"
+    assert "həloʊ" in (output / "OOD_texts.txt").read_text()
+    assert "Hello world." in (output / "metadata.csv").read_text()
+
+
+def test_espeak_phonemizer_outputs_ipa():
+    phonemize = espeak_phonemizer()
+
+    result = phonemize("Hello world.")
+
+    assert result != "Hello world."
+    assert "ə" in result
+    assert "ʊ" in result
+
+
+def test_cli_prepare_phonemizes_styletts2(tmp_path):
+    source_dir = tmp_path / "source"
+    source_dir.mkdir()
+    audio = source_dir / "line.wav"
+    AudioSegment.silent(duration=500).export(str(audio), format="wav")
+    audio.with_suffix(".txt").write_text("Hello world.", encoding="utf-8")
+    output = tmp_path / "prepared"
+
+    result = main([
+        "prepare", str(source_dir), str(output),
+        "--adapter", "styletts2", "--phonemize",
+    ])
+
+    assert result == 0
+    train_text = (output / "train_list.txt").read_text()
+    assert "ə" in train_text
+    assert "Hello world." not in train_text
