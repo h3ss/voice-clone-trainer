@@ -40,8 +40,8 @@ def _load_checkpoint(torch, checkpoint: str, model):
                 for name, value in params[key].items()
             )
             model[key].load_state_dict(state_dict, strict=False)
-    for module in model:
-        module.eval()
+    for key in model:
+        model[key].eval()
 
 
 def _phonemizer():
@@ -89,8 +89,8 @@ def main(argv: list[str] | None = None) -> int:
     plbert = load_plbert(config.get("PLBERT_dir", False))
     model_params = recursive_munch(config["model_params"])
     model = build_model(model_params, text_aligner, pitch_extractor, plbert)
-    for module in model:
-        module.to(device)
+    for key in model:
+        model[key].to(device)
     _load_checkpoint(torch, args.checkpoint, model)
 
     sampler = DiffusionSampler(
