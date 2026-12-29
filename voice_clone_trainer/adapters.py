@@ -200,8 +200,12 @@ class StyleTTS2Adapter(LJSpeechAdapter):
         if not isinstance(config, dict):
             raise ValueError(f"StyleTTS2 config must contain a mapping: {source_config}")
 
+        # StyleTTS2 squeezes style tensors, which removes the batch dimension at size 1.
+        batch_size = max(2, batch_size)
         config["log_dir"] = str(run / "Models")
         config["batch_size"] = batch_size
+        # Review generation needs a checkpoint from every epoch.
+        config["save_freq"] = 1
         if max_epochs is not None:
             config["epochs"] = max_epochs
         if warmstart_ckpt is not None:

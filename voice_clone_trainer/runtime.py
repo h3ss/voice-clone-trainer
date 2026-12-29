@@ -70,6 +70,7 @@ class TrainingRun:
         monitor_interval: float = 5.0,
         cpu_threads: int | None = None,
         review_generator=None,
+        review_env: dict[str, str] | None = None,
     ) -> None:
         self.command = list(command)
         self.run_dir = Path(run_dir)
@@ -77,7 +78,8 @@ class TrainingRun:
         self.monitor_interval = monitor_interval
         self.cpu_threads = cpu_threads
         self.review_generator = review_generator
-        self._last_checkpoint_signature = None
+        self.review_env = review_env
+        self._reviewed_checkpoint_signatures: set[tuple[str, int, int]] = set()
         self.process: subprocess.Popen | None = None
 
     @property
@@ -148,20 +150,18 @@ class TrainingRun:
             path for path in self.run_dir.rglob("*")
             if path.is_file() and path.suffix.lower() in {".ckpt", ".pth"}
         ]
-        if not checkpoints:
-            return
-        checkpoint = max(checkpoints, key=lambda path: path.stat().st_mtime_ns)
-        stat = checkpoint.stat()
-        signature = (str(checkpoint), stat.st_mtime_ns, stat.st_size)
-        if signature == self._last_checkpoint_signature:
-            return
-        try:
-            self.review_generator.generate(checkpoint)
-        except Exception as error:  # Review audio must not stop training.
-            with self.log_path.open("a", encoding="utf-8") as log:
-                log.write(f"Review sample generation failed for {checkpoint}: {error}\n")
-            return
-        self._last_checkpoint_signature = signature
+        for checkpoint in sorted(checkpoints, key=lambda path: (path.stat().st_mtime_ns, str(path))):
+            stat = checkpoint.stat()
+            signature = (str(checkpoint), stat.st_mtime_ns, stat.st_size)
+            if signature in self._reviewed_checkpoint_signatures:
+                continue
+            try:
+                self.review_generator.generate(checkpoint)
+            except Exception as error:  # Review audio must not stop training.
+                with self.log_path.open("a", encoding="utf-8") as log:
+                    log.write(f"Review sample generation failed for {checkpoint}: {error}\n")
+                continue
+            self._reviewed_checkpoint_signatures.add(signature)
 
     def stop(self) -> None:
         if self.process is not None and self.process.poll() is None:
@@ -179,8 +179,12 @@ class TrainingRun:
             if self.cpu_threads is not None:
                 for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
                     env[variable] = str(self.cpu_threads)
+            review_env = self.review_env
+            if review_env is None and getattr(self.review_generator, "adapter", None) == "styletts2":
+                # Keep checkpoint review inference off the training GPU to avoid CUDA OOM.
+                review_env = {**env, "CUDA_VISIBLE_DEVICES": ""}
             if self.review_generator is not None and hasattr(self.review_generator, "env"):
-                self.review_generator.env = env
+                self.review_generator.env = review_env or env
             self.process = subprocess.Popen(
                 self.command,
                 stdout=log,

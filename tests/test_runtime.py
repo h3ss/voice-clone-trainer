@@ -112,3 +112,44 @@ def test_training_run_checks_for_styletts2_review_checkpoints(tmp_path):
     run._check_review_samples()
 
     assert review.checkpoints == [checkpoint]
+
+
+def test_training_run_checks_all_new_review_checkpoints(tmp_path):
+    class FakeReviewGenerator:
+        def __init__(self):
+            self.checkpoints = []
+
+        def generate(self, checkpoint):
+            self.checkpoints.append(checkpoint)
+
+    review = FakeReviewGenerator()
+    run = TrainingRun(["python3"], tmp_path, review_generator=review)
+    first = tmp_path / "Models" / "epoch_2nd_00001.pth"
+    second = tmp_path / "Models" / "epoch_2nd_00002.pth"
+    first.parent.mkdir(parents=True)
+    first.write_bytes(b"first")
+    second.write_bytes(b"second")
+
+    run._check_review_samples()
+
+    assert set(review.checkpoints) == {first, second}
+
+
+def test_training_run_uses_cpu_for_styletts2_review_by_default(tmp_path):
+    class FakeReviewGenerator:
+        adapter = "styletts2"
+        env = None
+
+        def generate(self, checkpoint):
+            pass
+
+    review = FakeReviewGenerator()
+    run = TrainingRun(
+        ["python3", "-c", "print('ok')"],
+        tmp_path,
+        review_generator=review,
+        monitor_interval=0.01,
+    )
+
+    assert run.run() == 0
+    assert review.env["CUDA_VISIBLE_DEVICES"] == ""

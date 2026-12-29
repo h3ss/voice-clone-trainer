@@ -201,3 +201,35 @@ def test_styletts2_adapter_preserves_scientific_learning_rates(tmp_path):
     generated = yaml.safe_load((run / "styletts2_config.json").read_text())
     assert generated["optimizer_params"]["bert_lr"] == 1e-05
     assert isinstance(generated["optimizer_params"]["bert_lr"], float)
+
+
+def test_styletts2_adapter_saves_a_checkpoint_every_epoch(tmp_path):
+    repo = tmp_path / "StyleTTS2"
+    repo.mkdir()
+    (repo / "train_finetune.py").touch()
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({"save_freq": 5, "data_params": {}}))
+    run = tmp_path / "run"
+
+    StyleTTS2Adapter().training_command(
+        tmp_path / "dataset", run, repo=repo, config_path=config_path
+    )
+
+    generated = json.loads((run / "styletts2_config.json").read_text())
+    assert generated["save_freq"] == 1
+
+
+def test_styletts2_adapter_enforces_batch_size_two(tmp_path):
+    repo = tmp_path / "StyleTTS2"
+    repo.mkdir()
+    (repo / "train_finetune.py").touch()
+    config_path = tmp_path / "config.json"
+    config_path.write_text(json.dumps({"data_params": {}}))
+    run = tmp_path / "run"
+
+    StyleTTS2Adapter().training_command(
+        tmp_path / "dataset", run, repo=repo, config_path=config_path, batch_size=1
+    )
+
+    generated = json.loads((run / "styletts2_config.json").read_text())
+    assert generated["batch_size"] == 2
