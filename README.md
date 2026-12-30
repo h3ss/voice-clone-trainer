@@ -169,7 +169,13 @@ Implement `write(clips, output_dir)` for a new dataset format and register the c
 
 ## OmniVoice
 
-Clone [k2-fsa/OmniVoice](https://github.com/k2-fsa/OmniVoice) and install it with `uv sync` in its own virtual environment. The harness can then prepare the existing cleaned dataset and run OmniVoice with the same dashboard:
+Clone [k2-fsa/OmniVoice](https://github.com/k2-fsa/OmniVoice) and install it with `uv sync` in its own virtual environment. Apply the included compatibility patch from the OmniVoice clone:
+
+```sh
+git -C /path/to/OmniVoice apply /path/to/voice-clone-trainer/omnivoice/upstream_patch.patch
+```
+
+The harness can then prepare the existing cleaned dataset and run OmniVoice with the same dashboard:
 
 ```sh
 voice-clone prepare INPUT PREPARED --adapter omnivoice

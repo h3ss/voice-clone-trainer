@@ -1,0 +1,30 @@
+diff --git a/omnivoice/training/builder.py b/omnivoice/training/builder.py
+index 72c50ff..7ddcc7e 100644
+--- a/omnivoice/training/builder.py
++++ b/omnivoice/training/builder.py
+@@ -229,7 +229,7 @@ def build_dataloaders(
+         collate_fn=collate_fn,
+         worker_init_fn=init_fn,
+         pin_memory=True,
+-        prefetch_factor=4,
++        prefetch_factor=4 if config.num_workers > 0 else None,
+     )
+ 
+     eval_loader = None
+diff --git a/omnivoice/training/config.py b/omnivoice/training/config.py
+index 9756451..5ad6d7e 100644
+--- a/omnivoice/training/config.py
++++ b/omnivoice/training/config.py
+@@ -113,6 +113,12 @@ class TrainingConfig:
+     save_steps: int = 10000
+     keep_last_n_checkpoints: int = -1
+ 
++    # Harness epoch controls. When max_epochs is set, the training wrapper
++    # stops at epoch boundaries and names checkpoints checkpoint-epoch-N.
++    max_epochs: Optional[int] = None
++    save_epoch_interval: Optional[int] = None
++    eval_epoch_interval: Optional[int] = None
++
+     @classmethod
+     def from_json(cls, json_path: str):
+         with open(json_path, "r") as f:
