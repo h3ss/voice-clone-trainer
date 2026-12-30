@@ -135,7 +135,7 @@ def test_training_run_checks_all_new_review_checkpoints(tmp_path):
     assert set(review.checkpoints) == {first, second}
 
 
-def test_training_run_uses_cpu_for_styletts2_review_by_default(tmp_path):
+def test_training_run_uses_gpu_for_styletts2_review_by_default(tmp_path):
     class FakeReviewGenerator:
         adapter = "styletts2"
         env = None
@@ -152,4 +152,4 @@ def test_training_run_uses_cpu_for_styletts2_review_by_default(tmp_path):
     )
 
     assert run.run() == 0
-    assert review.env["CUDA_VISIBLE_DEVICES"] == ""
+    assert review.env["CUDA_VISIBLE_DEVICES"] == "0"

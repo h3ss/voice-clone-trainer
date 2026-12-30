@@ -196,8 +196,9 @@ class TrainingRun:
                     env[variable] = str(self.cpu_threads)
             review_env = self.review_env
             if review_env is None and getattr(self.review_generator, "adapter", None) in {"styletts2", "omnivoice"}:
-                # Keep checkpoint review inference off the training GPU to avoid CUDA OOM.
-                review_env = {**env, "CUDA_VISIBLE_DEVICES": ""}
+                # GPU review inference keeps the monitor from falling behind the
+                # checkpoint cadence; CPU inference can take minutes per checkpoint.
+                review_env = {**env, "CUDA_VISIBLE_DEVICES": str(self.gpu_device)}
             if self.review_generator is not None and hasattr(self.review_generator, "env"):
                 self.review_generator.env = review_env or env
             self.process = subprocess.Popen(
