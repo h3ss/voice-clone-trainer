@@ -83,6 +83,7 @@ class TrainingRun:
         run_dir: str | Path,
         *,
         gpu_device: int = 0,
+        review_gpu_device: int | None = None,
         monitor_interval: float = 5.0,
         cpu_threads: int | None = None,
         review_generator=None,
@@ -92,6 +93,7 @@ class TrainingRun:
         self.command = list(command)
         self.run_dir = Path(run_dir)
         self.gpu_device = gpu_device
+        self.review_gpu_device = review_gpu_device
         self.monitor_interval = monitor_interval
         self.cpu_threads = cpu_threads
         self.review_generator = review_generator
@@ -198,7 +200,8 @@ class TrainingRun:
             if review_env is None and getattr(self.review_generator, "adapter", None) in {"styletts2", "omnivoice"}:
                 # GPU review inference keeps the monitor from falling behind the
                 # checkpoint cadence; CPU inference can take minutes per checkpoint.
-                review_env = {**env, "CUDA_VISIBLE_DEVICES": str(self.gpu_device)}
+                review_device = self.review_gpu_device if self.review_gpu_device is not None else self.gpu_device
+                review_env = {**env, "CUDA_VISIBLE_DEVICES": str(review_device)}
             if self.review_generator is not None and hasattr(self.review_generator, "env"):
                 self.review_generator.env = review_env or env
             self.process = subprocess.Popen(

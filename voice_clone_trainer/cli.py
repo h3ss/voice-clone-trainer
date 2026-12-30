@@ -72,6 +72,7 @@ def build_parser() -> argparse.ArgumentParser:
     train.add_argument("--review-phrase", action="append", help="Override a review phrase; repeat for multiple samples")
     train.add_argument("--auto-gpu", action="store_true", help="Choose batch size from free VRAM")
     train.add_argument("--gpu-device", type=int, default=0)
+    train.add_argument("--review-gpu-device", type=int, help="GPU used for checkpoint review inference")
     train.add_argument("--memory-reserve-mib", type=int, default=2048)
     train.add_argument("--memory-per-batch-mib", type=int, default=1024)
     train.add_argument("--max-batch-size", type=int, default=16)
@@ -221,6 +222,7 @@ def main(argv: list[str] | None = None) -> int:
             command,
             args.output,
             gpu_device=args.gpu_device,
+            review_gpu_device=args.review_gpu_device,
             monitor_interval=args.monitor_interval,
             cpu_threads=args.cpu_threads,
             review_generator=review_generator,

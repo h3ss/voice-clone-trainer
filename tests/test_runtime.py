@@ -153,3 +153,25 @@ def test_training_run_uses_gpu_for_styletts2_review_by_default(tmp_path):
 
     assert run.run() == 0
     assert review.env["CUDA_VISIBLE_DEVICES"] == "0"
+
+
+def test_training_run_uses_requested_review_gpu(tmp_path):
+    class FakeReviewGenerator:
+        adapter = "omnivoice"
+        env = None
+
+        def generate(self, checkpoint):
+            pass
+
+    review = FakeReviewGenerator()
+    run = TrainingRun(
+        ["python3", "-c", "print('ok')"],
+        tmp_path,
+        gpu_device=1,
+        review_gpu_device=0,
+        review_generator=review,
+        monitor_interval=0.01,
+    )
+
+    assert run.run() == 0
+    assert review.env["CUDA_VISIBLE_DEVICES"] == "0"
