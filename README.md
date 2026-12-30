@@ -182,8 +182,8 @@ voice-clone prepare INPUT PREPARED --adapter omnivoice
 voice-clone train PREPARED RUN \
   --adapter omnivoice --omnivoice-repo /path/to/OmniVoice \
   --max-epochs 1000 --save-freq 5 --steps-per-epoch 1000 \
-  --gpu-device 1
+  --gpu-device 1 --review-gpu-device 0
 voice-clone dashboard RUN --port 16008
 ```
 
-OmniVoice natively trains in optimizer steps. The harness wrapper stops at actual epoch boundaries and writes `checkpoint-epoch-N` directories. `steps_per_epoch` controls the scheduler's step budget; set it to match the desired batching configuration. Checkpoints and review samples are produced every `--save-freq` epochs (5 by default). Review inference runs on CPU by default to avoid competing with the training GPU for VRAM.
+OmniVoice natively trains in optimizer steps. The harness wrapper stops at actual epoch boundaries and writes `checkpoint-epoch-N` directories. `steps_per_epoch` controls the scheduler's step budget; set it to match the desired batching configuration. Checkpoints and review samples are produced every `--save-freq` epochs (5 by default). Review inference uses the training GPU by default; pass `--review-gpu-device` to use a separate GPU, such as GPU0 while training on GPU1.
