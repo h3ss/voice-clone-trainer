@@ -58,6 +58,22 @@ def choose_batch_size(
     return max(min_batch, min(max_batch, usable_mib // memory_per_batch_mib))
 
 
+def find_checkpoints(run_dir: str | Path) -> list[Path]:
+    """Find StyleTTS2 files and OmniVoice checkpoint directories."""
+    run_path = Path(run_dir)
+    checkpoints = []
+    for path in run_path.rglob("*"):
+        if path.is_file() and path.suffix.lower() in {".ckpt", ".pth"}:
+            checkpoints.append(path)
+        elif (
+            path.is_dir()
+            and path.name.startswith("checkpoint-")
+            and (path / "config.json").is_file()
+        ):
+            checkpoints.append(path)
+    return sorted(checkpoints, key=lambda path: (path.stat().st_mtime_ns, str(path)))
+
+
 class TrainingRun:
     """Run a training command while recording GPU and CPU progress."""
 
@@ -71,6 +87,7 @@ class TrainingRun:
         cpu_threads: int | None = None,
         review_generator=None,
         review_env: dict[str, str] | None = None,
+        env: dict[str, str] | None = None,
     ) -> None:
         self.command = list(command)
         self.run_dir = Path(run_dir)
@@ -79,6 +96,7 @@ class TrainingRun:
         self.cpu_threads = cpu_threads
         self.review_generator = review_generator
         self.review_env = review_env
+        self.env = env or {}
         self._reviewed_checkpoint_signatures: set[tuple[str, int, int]] = set()
         self.process: subprocess.Popen | None = None
 
@@ -146,10 +164,7 @@ class TrainingRun:
     def _check_review_samples(self) -> None:
         if self.review_generator is None:
             return
-        checkpoints = [
-            path for path in self.run_dir.rglob("*")
-            if path.is_file() and path.suffix.lower() in {".ckpt", ".pth"}
-        ]
+        checkpoints = find_checkpoints(self.run_dir)
         for checkpoint in sorted(checkpoints, key=lambda path: (path.stat().st_mtime_ns, str(path))):
             stat = checkpoint.stat()
             signature = (str(checkpoint), stat.st_mtime_ns, stat.st_size)
@@ -175,12 +190,12 @@ class TrainingRun:
     def run(self) -> int:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         with self.log_path.open("a", encoding="utf-8") as log:
-            env = {**os.environ, "CUDA_VISIBLE_DEVICES": str(self.gpu_device)}
+            env = {**os.environ, **self.env, "CUDA_VISIBLE_DEVICES": str(self.gpu_device)}
             if self.cpu_threads is not None:
                 for variable in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
                     env[variable] = str(self.cpu_threads)
             review_env = self.review_env
-            if review_env is None and getattr(self.review_generator, "adapter", None) == "styletts2":
+            if review_env is None and getattr(self.review_generator, "adapter", None) in {"styletts2", "omnivoice"}:
                 # Keep checkpoint review inference off the training GPU to avoid CUDA OOM.
                 review_env = {**env, "CUDA_VISIBLE_DEVICES": ""}
             if self.review_generator is not None and hasattr(self.review_generator, "env"):
@@ -208,6 +223,8 @@ class TrainingRun:
                 self.stop()
                 stopped = True
             returncode = self.process.wait()
+            # The final checkpoint may appear just after the last monitor pass.
+            self._check_review_samples()
             state = "stopped" if stopped else ("completed" if returncode == 0 else "failed")
             self._write_status(state, returncode)
             return returncode

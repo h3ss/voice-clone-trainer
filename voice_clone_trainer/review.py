@@ -53,6 +53,9 @@ def select_review_phrases(
 
 def _checkpoint_step(checkpoint: Path) -> int | None:
     """Read the trainer step without making checkpoint metadata mandatory."""
+    match = re.search(r"checkpoint-epoch-(\d+)", checkpoint.name)
+    if match:
+        return int(match.group(1))
     match = re.search(r"(?:epoch|step)=(\d+)", checkpoint.name)
     if match:
         return int(match.group(1))
@@ -92,6 +95,16 @@ def _first_reference_audio(dataset_dir: Path) -> Path | None:
     return None
 
 
+def _first_reference_text(dataset_dir: Path) -> str:
+    metadata = dataset_dir / "metadata.csv"
+    if metadata.is_file():
+        with metadata.open("r", encoding="utf-8-sig", newline="") as handle:
+            for row in csv.reader(handle, delimiter="|"):
+                if len(row) >= 2:
+                    return row[-2] if len(row) >= 3 else row[-1]
+    return ""
+
+
 class ReviewSampleGenerator:
     """Run Piper inference against a newly saved checkpoint."""
 
@@ -106,6 +119,8 @@ class ReviewSampleGenerator:
         env: dict[str, str] | None = None,
         adapter: str = "piper",
         styletts2_repo: str | Path | None = None,
+        omnivoice_repo: str | Path | None = None,
+        language_id: str = "en",
     ) -> None:
         self.run_dir = Path(run_dir)
         self.dataset_dir = Path(dataset_dir)
@@ -114,10 +129,13 @@ class ReviewSampleGenerator:
         self.styletts2_repo = (
             Path(styletts2_repo).expanduser().resolve() if styletts2_repo is not None else None
         )
+        self.omnivoice_repo = (
+            Path(omnivoice_repo).expanduser().resolve() if omnivoice_repo is not None else None
+        )
+        self.language_id = language_id
         self.phrases = list(phrases) if phrases is not None else select_review_phrases(self.dataset_dir)
         if len(self.phrases) < 3:
             raise ValueError("Review generation requires at least three phrases")
-        self.phrases = self.phrases[:3]
         self.env = env
         self.runner = runner or self._default_runner
 
@@ -133,10 +151,13 @@ class ReviewSampleGenerator:
 
     def generate(self, checkpoint: str | Path) -> Path:
         checkpoint = Path(checkpoint)
-        config = self.run_dir / (
-            "styletts2_config.json" if self.adapter == "styletts2" else "config.json"
-        )
-        if not checkpoint.is_file() or not config.is_file():
+        if self.adapter == "styletts2":
+            config = self.run_dir / "styletts2_config.json"
+        elif self.adapter == "omnivoice":
+            config = self.run_dir / "train_config.json"
+        else:
+            config = self.run_dir / "config.json"
+        if not checkpoint.exists() or not config.is_file():
             raise FileNotFoundError(f"Review generation needs a checkpoint and config: {checkpoint}, {config}")
         stamp = int(time.time() * 1000)
         output_dir = self.run_dir / "review_samples" / f"{checkpoint.stem}_{stamp}"
@@ -158,6 +179,22 @@ class ReviewSampleGenerator:
             reference_audio = _first_reference_audio(self.dataset_dir)
             if reference_audio is not None:
                 command.extend(["--reference-audio", str(reference_audio)])
+        elif self.adapter == "omnivoice":
+            command = [
+                self.python_executable,
+                "-m",
+                "voice_clone_trainer.omnivoice_infer",
+                "--checkpoint",
+                str(checkpoint),
+                "--output-dir",
+                str(output_dir),
+                "--language-id",
+                self.language_id,
+            ]
+            reference_audio = _first_reference_audio(self.dataset_dir)
+            if reference_audio is not None:
+                command.extend(["--reference-audio", str(reference_audio)])
+                command.extend(["--reference-text", _first_reference_text(self.dataset_dir)])
         else:
             command = [
                 self.python_executable,

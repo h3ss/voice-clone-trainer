@@ -188,6 +188,7 @@ class StyleTTS2Adapter(LJSpeechAdapter):
         resume_from: str | Path | None = None,
         max_epochs: int | None = None,
         batch_size: int = 8,
+        save_freq: int = 1,
     ) -> list[str]:
         """Build a StyleTTS2 finetuning command with a run-specific config."""
         repo_path = Path(repo).expanduser().resolve()
@@ -200,12 +201,12 @@ class StyleTTS2Adapter(LJSpeechAdapter):
         if not isinstance(config, dict):
             raise ValueError(f"StyleTTS2 config must contain a mapping: {source_config}")
 
-        # StyleTTS2 squeezes style tensors, which removes the batch dimension at size 1.
-        batch_size = max(2, batch_size)
+        # Allow the requested batch size while keeping it positive.
+        batch_size = max(1, batch_size)
         config["log_dir"] = str(run / "Models")
         config["batch_size"] = batch_size
-        # Review generation needs a checkpoint from every epoch.
-        config["save_freq"] = 1
+        # Review generation uses whatever checkpoints the trainer saves.
+        config["save_freq"] = max(1, save_freq)
         if max_epochs is not None:
             config["epochs"] = max_epochs
         if warmstart_ckpt is not None:
@@ -240,7 +241,149 @@ class StyleTTS2Adapter(LJSpeechAdapter):
         ]
 
 
-ADAPTERS = {"ljspeech": LJSpeechAdapter, "piper": PiperAdapter, "styletts2": StyleTTS2Adapter}
+class OmniVoiceAdapter(LJSpeechAdapter):
+    """Prepare OmniVoice JSONL data and build an epoch-controlled run."""
+
+    def __init__(
+        self,
+        sample_rate: int = 24000,
+        language_id: str = "en",
+        repo: str | Path = "~/OmniVoice",
+        tokenizer_path: str = "bosonai/higgs-audio-v2-tokenizer",
+    ) -> None:
+        self.sample_rate = sample_rate
+        self.language_id = language_id
+        self.repo = Path(repo).expanduser().resolve()
+        self.tokenizer_path = tokenizer_path
+
+    @staticmethod
+    def _write_jsonl(path: Path, records: Sequence[dict]) -> None:
+        path.write_text(
+            "".join(json.dumps(record, ensure_ascii=False) + "\n" for record in records),
+            encoding="utf-8",
+        )
+
+    def _records(self, clips: Sequence[PreparedClip]) -> list[dict]:
+        return [
+            {
+                "id": f"clip_{index:06d}",
+                "audio_path": str(clip.path.expanduser().resolve()),
+                "text": normalize_text(clip.text),
+                "language_id": self.language_id,
+            }
+            for index, clip in enumerate(clips)
+        ]
+
+    def _write_splits(self, clips: Sequence[PreparedClip], destination: Path) -> None:
+        records = self._records(clips)
+        if len(records) > 1:
+            split = max(1, int(len(records) * 0.9))
+            train_records, dev_records = records[:split], records[split:]
+        else:
+            train_records = dev_records = records
+        self._write_jsonl(destination / "omnivoice_train.jsonl", train_records)
+        self._write_jsonl(destination / "omnivoice_dev.jsonl", dev_records)
+
+    def write(self, clips: Sequence[PreparedClip], output_dir: str | Path) -> Path:
+        metadata = super().write(clips, output_dir)
+        self._write_splits(clips, Path(output_dir))
+        return metadata
+
+    def _ensure_jsonl(self, dataset: Path) -> None:
+        train_path = dataset / "omnivoice_train.jsonl"
+        dev_path = dataset / "omnivoice_dev.jsonl"
+        if train_path.is_file() and dev_path.is_file():
+            return
+        metadata = dataset / "metadata.csv"
+        if not metadata.is_file():
+            raise FileNotFoundError(f"OmniVoice needs metadata.csv or JSONL splits: {dataset}")
+        import csv
+
+        clips = []
+        with metadata.open("r", encoding="utf-8-sig", newline="") as handle:
+            for row in csv.reader(handle, delimiter="|"):
+                if len(row) >= 2:
+                    text = row[-2] if len(row) >= 3 else row[-1]
+                    clips.append(PreparedClip(
+                        dataset / row[0], text, dataset / row[0], 0.0
+                    ))
+        self._write_splits(clips, dataset)
+
+    def training_command(
+        self,
+        dataset_dir: str | Path,
+        output_dir: str | Path,
+        *,
+        config_path: str | Path | None = None,
+        warmstart_ckpt: str | Path | None = None,
+        resume_from: str | Path | None = None,
+        max_epochs: int | None = None,
+        steps_per_epoch: int = 1000,
+        save_freq: int = 5,
+        eval_freq: int | None = None,
+        batch_tokens: int = 8192,
+        max_batch_size: int = 64,
+        attn_implementation: str = "sdpa",
+        num_workers: int = 0,
+    ) -> list[str]:
+        dataset = Path(dataset_dir).expanduser().resolve()
+        run = Path(output_dir).expanduser().resolve()
+        run.mkdir(parents=True, exist_ok=True)
+        self._ensure_jsonl(dataset)
+
+        if config_path is not None:
+            source = Path(config_path).expanduser()
+            if not source.is_absolute():
+                source = self.repo / source
+            config = json.loads(source.read_text(encoding="utf-8"))
+        else:
+            default_config = self.repo / "examples/config/train_config_finetune_sdpa.json"
+            config = json.loads(default_config.read_text(encoding="utf-8")) if default_config.is_file() else {}
+
+        config.update({
+            "attn_implementation": attn_implementation,
+            "batch_tokens": max(1, batch_tokens),
+            "max_batch_size": max(1, max_batch_size),
+            "num_workers": max(0, num_workers),
+            "save_steps": 1_000_000_000,
+            "eval_steps": 1_000_000_000,
+            "keep_last_n_checkpoints": -1,
+        })
+        if max_epochs is not None:
+            config["max_epochs"] = max(1, max_epochs)
+            config["steps"] = max(1, max_epochs) * max(1, steps_per_epoch)
+        config["save_epoch_interval"] = max(1, save_freq)
+        config["eval_epoch_interval"] = max(1, eval_freq or save_freq)
+        if warmstart_ckpt is not None:
+            config["init_from_checkpoint"] = str(Path(warmstart_ckpt).expanduser().resolve())
+        if resume_from is not None:
+            config["resume_from_checkpoint"] = str(Path(resume_from).expanduser().resolve())
+
+        train_manifest = run / "tokenized/train/data.lst"
+        dev_manifest = run / "tokenized/dev/data.lst"
+        data_config = {
+            "train": [{"language_id": self.language_id, "manifest_path": [str(train_manifest)]}],
+            "dev": [{"language_id": self.language_id, "manifest_path": [str(dev_manifest)]}],
+        }
+        train_config_path = run / "train_config.json"
+        data_config_path = run / "data_config.json"
+        harness_config_path = run / "omnivoice_harness.json"
+        train_config_path.write_text(json.dumps(config, indent=2) + "\n", encoding="utf-8")
+        data_config_path.write_text(json.dumps(data_config, indent=2) + "\n", encoding="utf-8")
+        harness_config = {
+            "omnivoice_repo": str(self.repo),
+            "tokenizer_path": self.tokenizer_path,
+            "input_train_jsonl": str(dataset / "omnivoice_train.jsonl"),
+            "input_dev_jsonl": str(dataset / "omnivoice_dev.jsonl"),
+            "train_config": str(train_config_path),
+            "data_config": str(data_config_path),
+            "output_dir": str(run),
+        }
+        harness_config_path.write_text(json.dumps(harness_config, indent=2) + "\n", encoding="utf-8")
+        return [sys.executable, "-m", "voice_clone_trainer.omnivoice_train", "--harness-config", str(harness_config_path)]
+
+
+ADAPTERS = {"ljspeech": LJSpeechAdapter, "piper": PiperAdapter, "styletts2": StyleTTS2Adapter, "omnivoice": OmniVoiceAdapter}
 
 
 def get_adapter(name: str) -> LJSpeechAdapter:

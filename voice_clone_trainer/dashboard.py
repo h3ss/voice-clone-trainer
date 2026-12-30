@@ -10,6 +10,8 @@ from datetime import datetime, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import quote, unquote, urlsplit
 
+from .runtime import find_checkpoints
+
 
 STOP_REQUESTED_FILENAME = "stop_requested"
 
@@ -130,6 +132,9 @@ def _sidecar_transcript(audio_path: Path) -> str:
 
 def _checkpoint_epoch_from_name(value: str) -> int | None:
     """Return the completed epoch encoded in a trainer checkpoint name."""
+    match = re.search(r"checkpoint-epoch-(\d+)", Path(value).name)
+    if match:
+        return int(match.group(1))
     match = re.search(r"(?:epoch|step)=(\d+)", Path(value).name)
     if match:
         return int(match.group(1))
@@ -143,10 +148,7 @@ def _checkpoint_epoch_from_name(value: str) -> int | None:
 
 def _checkpoint_paths(run_path: Path) -> list[Path]:
     try:
-        return [
-            path for path in run_path.rglob("*")
-            if path.is_file() and path.suffix.lower() in {".ckpt", ".pth"}
-        ]
+        return find_checkpoints(run_path)
     except OSError:
         return []
 
@@ -366,9 +368,12 @@ def _config_max_epochs(run_path: Path) -> int | None:
     try:
         config = json.loads(_read_text(run_path / "styletts2_config.json"))
     except (ValueError, TypeError):
-        return None
+        try:
+            config = json.loads(_read_text(run_path / "train_config.json"))
+        except (ValueError, TypeError):
+            return None
     if isinstance(config, dict):
-        return _as_int(config.get("epochs"))
+        return _as_int(config.get("epochs", config.get("max_epochs")))
     return None
 
 

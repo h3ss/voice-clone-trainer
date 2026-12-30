@@ -72,7 +72,7 @@ def test_styletts2_review_generator_uses_inference_script(tmp_path):
         python_executable="python",
         adapter="styletts2",
         styletts2_repo=tmp_path / "StyleTTS2",
-        phrases=["One outside phrase.", "Two outside phrase.", "Three outside phrase."],
+        phrases=["One outside phrase.", "Two outside phrase.", "Three outside phrase.", "Four outside phrase."],
         runner=fake_runner,
     )
 
@@ -81,4 +81,5 @@ def test_styletts2_review_generator_uses_inference_script(tmp_path):
     command = calls[0][0]
     assert "voice_clone_trainer.styletts2_infer" in command
     assert command[command.index("--reference-audio") + 1] == str(audio)
+    assert len(calls[0][1].splitlines()) == 4
     assert json.loads((output_dir / "manifest.json").read_text())["step"] == 3

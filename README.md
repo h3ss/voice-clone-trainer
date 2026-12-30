@@ -166,3 +166,18 @@ The current local preparation contains 95 clips totaling 541.85 seconds. Raw rec
 ## Adding an adapter
 
 Implement `write(clips, output_dir)` for a new dataset format and register the class in `voice_clone_trainer.adapters.ADAPTERS`. Trainers with their own command-line interface can additionally implement `training_command(...)`, as `PiperAdapter` does.
+
+## OmniVoice
+
+Clone [k2-fsa/OmniVoice](https://github.com/k2-fsa/OmniVoice) and install it with `uv sync` in its own virtual environment. The harness can then prepare the existing cleaned dataset and run OmniVoice with the same dashboard:
+
+```sh
+voice-clone prepare INPUT PREPARED --adapter omnivoice
+voice-clone train PREPARED RUN \
+  --adapter omnivoice --omnivoice-repo /path/to/OmniVoice \
+  --max-epochs 1000 --save-freq 5 --steps-per-epoch 1000 \
+  --gpu-device 1
+voice-clone dashboard RUN --port 16008
+```
+
+OmniVoice natively trains in optimizer steps. The harness wrapper stops at actual epoch boundaries and writes `checkpoint-epoch-N` directories. `steps_per_epoch` controls the scheduler's step budget; set it to match the desired batching configuration. Checkpoints and review samples are produced every `--save-freq` epochs (5 by default). Review inference runs on CPU by default to avoid competing with the training GPU for VRAM.
