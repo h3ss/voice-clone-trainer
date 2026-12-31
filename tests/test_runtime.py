@@ -175,3 +175,44 @@ def test_training_run_uses_requested_review_gpu(tmp_path):
 
     assert run.run() == 0
     assert review.env["CUDA_VISIBLE_DEVICES"] == "0"
+
+
+def test_review_discovery_ignores_missing_checkpoint(tmp_path, monkeypatch):
+    class FakeReviewGenerator:
+        def __init__(self):
+            self.checkpoints = []
+
+        def generate(self, checkpoint):
+            self.checkpoints.append(checkpoint)
+
+    review = FakeReviewGenerator()
+    run = TrainingRun(["python3"], tmp_path, review_generator=review)
+    missing = tmp_path / "checkpoint-1"
+    monkeypatch.setattr("voice_clone_trainer.runtime.find_checkpoints", lambda _: [missing])
+
+    run._check_review_samples()
+
+    assert review.checkpoints == []
+
+
+def test_resume_skips_existing_review_manifests(tmp_path):
+    checkpoint = tmp_path / "checkpoint-epoch-5"
+    checkpoint.mkdir()
+    (checkpoint / "config.json").write_text("{}")
+    review_dir = tmp_path / "review_samples" / "old"
+    review_dir.mkdir(parents=True)
+    (review_dir / "manifest.json").write_text(json.dumps({"checkpoint": str(checkpoint)}))
+
+    class FakeReviewGenerator:
+        def __init__(self):
+            self.checkpoints = []
+
+        def generate(self, checkpoint):
+            self.checkpoints.append(checkpoint)
+
+    review = FakeReviewGenerator()
+    run = TrainingRun(["python3"], tmp_path, review_generator=review)
+    run._load_reviewed_checkpoint_signatures()
+    run._check_review_samples()
+
+    assert review.checkpoints == []

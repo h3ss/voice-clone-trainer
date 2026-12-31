@@ -71,7 +71,14 @@ def find_checkpoints(run_dir: str | Path) -> list[Path]:
             and (path / "config.json").is_file()
         ):
             checkpoints.append(path)
-    return sorted(checkpoints, key=lambda path: (path.stat().st_mtime_ns, str(path)))
+    return sorted(checkpoints, key=_checkpoint_sort_key)
+
+
+def _checkpoint_sort_key(path: Path) -> tuple[int, str]:
+    try:
+        return (path.stat().st_mtime_ns, str(path))
+    except FileNotFoundError:
+        return (0, str(path))
 
 
 class TrainingRun:
@@ -163,17 +170,43 @@ class TrainingRun:
         self.run_dir.mkdir(parents=True, exist_ok=True)
         self.stop_requested_path.touch()
 
+    def _load_reviewed_checkpoint_signatures(self) -> None:
+        if self.review_generator is None:
+            return
+        review_root = self.run_dir / "review_samples"
+        if not review_root.is_dir():
+            return
+        for manifest_path in review_root.rglob("manifest.json"):
+            try:
+                data = json.loads(manifest_path.read_text(encoding="utf-8"))
+                value = data.get("checkpoint")
+                if not value:
+                    continue
+                checkpoint = Path(value)
+                if not checkpoint.is_absolute():
+                    checkpoint = self.run_dir / checkpoint
+                stat = checkpoint.stat()
+            except (OSError, ValueError, TypeError, AttributeError):
+                continue
+            self._reviewed_checkpoint_signatures.add((str(checkpoint), stat.st_mtime_ns, stat.st_size))
+
     def _check_review_samples(self) -> None:
         if self.review_generator is None:
             return
         checkpoints = find_checkpoints(self.run_dir)
-        for checkpoint in sorted(checkpoints, key=lambda path: (path.stat().st_mtime_ns, str(path))):
-            stat = checkpoint.stat()
+        for checkpoint in sorted(checkpoints, key=_checkpoint_sort_key):
+            try:
+                stat = checkpoint.stat()
+            except FileNotFoundError:
+                # OmniVoice renames raw checkpoints to checkpoint-epoch-N.
+                continue
             signature = (str(checkpoint), stat.st_mtime_ns, stat.st_size)
             if signature in self._reviewed_checkpoint_signatures:
                 continue
             try:
                 self.review_generator.generate(checkpoint)
+            except FileNotFoundError:
+                continue
             except Exception as error:  # Review audio must not stop training.
                 with self.log_path.open("a", encoding="utf-8") as log:
                     log.write(f"Review sample generation failed for {checkpoint}: {error}\n")
@@ -191,6 +224,7 @@ class TrainingRun:
 
     def run(self) -> int:
         self.run_dir.mkdir(parents=True, exist_ok=True)
+        self._load_reviewed_checkpoint_signatures()
         with self.log_path.open("a", encoding="utf-8") as log:
             env = {**os.environ, **self.env, "CUDA_VISIBLE_DEVICES": str(self.gpu_device)}
             if self.cpu_threads is not None:
