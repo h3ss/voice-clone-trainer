@@ -1,4 +1,4 @@
-from voice_clone_trainer.runtime import TrainingRun, choose_batch_size, parse_gpu_memory
+from voice_clone_trainer.runtime import TrainingRun, choose_batch_size, find_checkpoints, parse_gpu_memory
 import json
 
 
@@ -216,3 +216,21 @@ def test_resume_skips_existing_review_manifests(tmp_path):
     run._check_review_samples()
 
     assert review.checkpoints == []
+
+
+def test_checkpoint_discovery_prunes_large_checkpoint_directories(tmp_path):
+    checkpoint = tmp_path / "checkpoint-epoch-5"
+    checkpoint.mkdir()
+    (checkpoint / "config.json").write_text("{}")
+    nested = checkpoint / "nested" / "ignored.pth"
+    nested.parent.mkdir()
+    nested.write_bytes(b"ignored")
+    styletts2 = tmp_path / "Models" / "epoch_2nd_00002.pth"
+    styletts2.parent.mkdir()
+    styletts2.write_bytes(b"checkpoint")
+
+    found = find_checkpoints(tmp_path)
+
+    assert checkpoint in found
+    assert styletts2 in found
+    assert nested not in found

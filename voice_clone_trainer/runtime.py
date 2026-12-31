@@ -59,18 +59,25 @@ def choose_batch_size(
 
 
 def find_checkpoints(run_dir: str | Path) -> list[Path]:
-    """Find StyleTTS2 files and OmniVoice checkpoint directories."""
+    """Find checkpoints without recursively scanning large OmniVoice directories."""
     run_path = Path(run_dir)
     checkpoints = []
-    for path in run_path.rglob("*"):
-        if path.is_file() and path.suffix.lower() in {".ckpt", ".pth"}:
-            checkpoints.append(path)
-        elif (
-            path.is_dir()
-            and path.name.startswith("checkpoint-")
-            and (path / "config.json").is_file()
-        ):
-            checkpoints.append(path)
+    for root, dirs, files in os.walk(run_path):
+        root_path = Path(root)
+        kept_dirs = []
+        for dirname in dirs:
+            candidate = root_path / dirname
+            if dirname.startswith("checkpoint-"):
+                if (candidate / "config.json").is_file():
+                    checkpoints.append(candidate)
+                # Checkpoint contents are large and are not nested checkpoints.
+                continue
+            kept_dirs.append(dirname)
+        dirs[:] = kept_dirs
+        for filename in files:
+            path = root_path / filename
+            if path.suffix.lower() in {".ckpt", ".pth"}:
+                checkpoints.append(path)
     return sorted(checkpoints, key=_checkpoint_sort_key)
 
 
